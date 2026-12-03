@@ -525,7 +525,7 @@ internal static class BuiltInSubroutines
 
     /// <summary>
     /// _rand8 - Get random number 0..255 using Galois LFSR
-    /// Uses RAND_SEED ($3C) zero-page variable.
+    /// Uses RAND_SEED ($47) zero-page variable.
     /// Matches cc65 neslib: LDA seed; BEQ +3; ASL; BCC +2; EOR #$CF; STA seed; LDX #0; RTS
     /// </summary>
     public static Block Rand8()
@@ -580,7 +580,7 @@ internal static class BuiltInSubroutines
     /// 32-bit LCG: state = state * $01010101 + $B3B3B3B3 (mod 2^32)
     /// Returns bits 16-31 XOR'd with bits 0-15, bit 15 cleared.
     /// Exit: result in A(lo)/X(hi), range 0..32767
-    /// Uses RAND_STATE ($3D-$40) zero-page variables.
+    /// Uses RAND_STATE ($48-$4B) zero-page variables.
     /// Source: https://github.com/cc65/cc65/blob/master/libsrc/common/rand.s
     /// </summary>
     public static Block Rand()
