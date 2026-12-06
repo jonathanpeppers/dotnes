@@ -34,7 +34,7 @@ byte[] digits = new byte[4];
 while (true)
 {
     PAD trig = pad_trigger(0);
-    if ((trig & PAD.A) != 0)
+    if (pad_pressed(trig, PAD.A))
     {
         d3 = (byte)(d3 + 1);
         if (d3 == 0x3A) { d3 = 0x30; d2 = (byte)(d2 + 1); }
