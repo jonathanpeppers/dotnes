@@ -19,3 +19,4 @@ static NES.NESLib.flush_vram_update_nmi() -> void
 static NES.NESLib.get_at_addr(byte nt, byte x, byte y) -> ushort
 static NES.NESLib.pal_fade_to(byte from, byte to) -> void
 static NES.NESLib.ppu_use_native_renderer() -> void
+static NES.NESLib.seed_rng() -> void

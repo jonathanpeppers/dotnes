@@ -1053,6 +1053,8 @@ public class Program6502
             action(BuiltInSubroutines.GetPadNew());
         if (usedMethods.Contains("get_frame_count"))
             action(BuiltInSubroutines.GetFrameCount());
+        if (usedMethods.Contains("seed_rng"))
+            action(BuiltInSubroutines.SeedRng());
         if (usedMethods.Contains("set_music_speed"))
             action(BuiltInSubroutines.SetMusicSpeed());
         if (usedMethods.Contains("set_scroll_x"))

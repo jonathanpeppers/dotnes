@@ -171,6 +171,47 @@ public class NesdougTests : RoslynTests
     }
 
     [Fact]
+    public void SeedRng_SeedsRand8FromFrameCounter()
+    {
+        using var transpiler = BuildProgram(
+            """
+            set_rand(42);
+            seed_rng();
+            pal_col(0, rand8());
+            while (true) ;
+            """, out var program);
+
+        var seedRng = GetBlockBytes(program, Assert.IsType<Block>(program.GetBlock("seed_rng")));
+        var setRand = GetBlockBytes(program, Assert.IsType<Block>(program.GetBlock("set_rand")));
+        var frameTick = GetBlockBytes(program, Assert.IsType<Block>(program.GetBlock("skipAll")));
+
+        // Copies the byte the NMI handler increments every frame...
+        Assert.Equal(0xA5, seedRng[0]); // LDA zp
+        Assert.Contains(Convert.ToHexString([0xE6, seedRng[1]]), Convert.ToHexString(frameTick)); // INC zp
+        // ...into the same seed set_rand writes, so rand8 picks it up.
+        Assert.Equal(setRand[..2], seedRng[2..4]);
+        Assert.Equal(0x60, seedRng[^1]);
+        AssertCalls(program, "seed_rng");
+    }
+
+    [Fact]
+    public void SeedRng_RoundTripsThroughDecompiler()
+    {
+        using var transpiler = ReadProgram(
+            """
+            seed_rng();
+            pal_col(0, rand8());
+            while (true) ;
+            """);
+        using var rom = new MemoryStream();
+        transpiler.Write(rom);
+
+        var code = new Decompiler(new NESRomReader(rom.ToArray()), _logger).Decompile();
+
+        Assert.Contains("seed_rng();", code);
+    }
+
+    [Fact]
     public void ClearVramBuffer_EmitsBlockAndPullsInVrambufClear()
     {
         using var transpiler = BuildProgram(
