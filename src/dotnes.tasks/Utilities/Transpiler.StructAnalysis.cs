@@ -427,26 +427,24 @@ partial class Transpiler
     }
 
     /// <summary>
-    /// Find the struct size that contains a given field name.
-    /// Returns the total struct size, or 0 if no matching struct is found.
+    /// Maps each field name to the total size of the first layout declaring it.
     /// </summary>
-    static int FindStructSizeByField(
-        string fieldName,
+    internal static Dictionary<string, int> BuildStructSizesByField(
         Dictionary<string, List<(string Name, int Size)>> structLayouts)
     {
-        foreach (var kvp in structLayouts)
+        var sizes = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var layout in structLayouts)
         {
-            foreach (var f in kvp.Value)
-            {
-                if (f.Name == fieldName)
-                {
-                    int size = 0;
-                    foreach (var field in kvp.Value) size += field.Size;
-                    return size;
-                }
-            }
+            var fields = layout.Value;
+            int size = 0;
+            foreach (var field in fields)
+                size += field.Size;
+
+            foreach (var field in fields)
+                if (!sizes.ContainsKey(field.Name))
+                    sizes.Add(field.Name, size);
         }
-        return 0;
+        return sizes;
     }
 
     /// <summary>

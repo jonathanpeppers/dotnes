@@ -15,6 +15,7 @@
     <Using Include="Microsoft.Build.Utilities" />
     <Using Include="NES" />
     <InternalsVisibleTo Include="dotnes.tests" />
+    <InternalsVisibleTo Include="dotnes.benchmarks" />
     <PackageReference Include="Microsoft.Build.Tasks.Core" Version="18.12.2" />
     <PackageReference Include="Microsoft.Build.Utilities.Core" Version="18.12.2" />
     <PackageReference Include="System.Reflection.Metadata" Version="10.0.12" />
