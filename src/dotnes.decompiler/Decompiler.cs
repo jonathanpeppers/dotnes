@@ -1449,6 +1449,9 @@ class Decompiler
     /// </summary>
     string? DecompileCall(string name, byte? aValue, byte? pushedArg = null)
     {
+        if (TryDecompileNoArgCall(name) is { } noArgCall)
+            return noArgCall;
+
         // Track single-byte vram_adr calls (transpiler omits LDX #$00 for zero addresses)
         if (name == "vram_adr" && aValue.HasValue)
         {
@@ -1479,7 +1482,6 @@ class Decompiler
             "delay" => $"delay({aValue?.ToString() ?? "1"});",
             "rand8" or "rand" => "rand8();",
             "set_rand" => $"set_rand({aValue?.ToString() ?? "0"});",
-            "seed_rng" => "seed_rng();",
             "pad_poll" => $"pad_poll({aValue?.ToString() ?? "0"});",
             "waitvsync" => "waitvsync();",
             "pal_clear" => "pal_clear();",
@@ -1493,6 +1495,16 @@ class Decompiler
             _ => $"// {name}({(aValue.HasValue ? $"0x{aValue:X2}" : "")});",
         };
     }
+
+    /// <summary>
+    /// Zero-argument calls whose emitted statement must not depend on whatever
+    /// happened to be loaded into A/X (or pushed) before the JSR.
+    /// </summary>
+    static string? TryDecompileNoArgCall(string name) => name switch
+    {
+        "seed_rng" => "seed_rng();",
+        _ => null,
+    };
 
     /// <summary>
     /// Drain all pushed arguments from the stack into a list, in push order (first-pushed = first element).
@@ -1514,6 +1526,9 @@ class Decompiler
     /// </summary>
     static string? DecompileCallN(string name, string? aArg, List<string> pushedArgs)
     {
+        if (TryDecompileNoArgCall(name) is { } noArgCall)
+            return noArgCall;
+
         return name switch
         {
             // oam_spr(x, y, chrnum, attr, sprid) — 4 pushed + 1 in A
@@ -1546,6 +1561,9 @@ class Decompiler
     /// </summary>
     List<string> DecompileCallXA(string name, byte xValue, byte aValue, ushort? pushedPtr, byte? pushedByte = null)
     {
+        if (TryDecompileNoArgCall(name) is { } noArgCall)
+            return new List<string> { noArgCall };
+
         ushort value16 = (ushort)((xValue << 8) | aValue);
 
         // Track vram_adr targets for CHR RAM tile extraction

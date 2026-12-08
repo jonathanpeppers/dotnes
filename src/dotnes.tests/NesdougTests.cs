@@ -194,13 +194,15 @@ public class NesdougTests : RoslynTests
         AssertCalls(program, "seed_rng");
     }
 
-    [Fact]
-    public void SeedRng_RoundTripsThroughDecompiler()
+    [Theory]
+    [InlineData("seed_rng();")]
+    // A preceding load leaves a value in A, which must not turn the call into a comment
+    [InlineData("peek(0x0325); seed_rng();")]
+    public void SeedRng_RoundTripsThroughDecompiler(string statements)
     {
         using var transpiler = ReadProgram(
-            """
-            seed_rng();
-            pal_col(0, rand8());
+            $$"""
+            {{statements}}
             while (true) ;
             """);
         using var rom = new MemoryStream();
@@ -208,7 +210,7 @@ public class NesdougTests : RoslynTests
 
         var code = new Decompiler(new NESRomReader(rom.ToArray()), _logger).Decompile();
 
-        Assert.Contains("seed_rng();", code);
+        Assert.Contains(code.Split('\n'), line => line.Trim() == "seed_rng();");
     }
 
     [Fact]
