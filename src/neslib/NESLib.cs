@@ -505,6 +505,14 @@ public static class NESLib
     public static byte get_frame_count() => throw null!;
 
     /// <summary>
+    /// nesdoug: Seed the 8-bit random number generator used by <see cref="rand8"/> from the
+    /// frame counter (same seed as <see cref="set_rand(byte)"/>). Call it after a player input,
+    /// such as pressing START on a title screen. The frame counter wraps every 256 frames, so
+    /// seeds and random sequences can repeat.
+    /// </summary>
+    public static void seed_rng() => throw null!;
+
+    /// <summary>
     /// nesdoug: Set music playback speed/tempo.
     /// Note: dotnes uses its own music engine; this is currently a stub.
     /// </summary>

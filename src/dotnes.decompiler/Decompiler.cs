@@ -257,6 +257,8 @@ class Decompiler
             ("set_rand", new byte[] { 0x85, 0x47, 0x60 }),
             // Older ROMs stored the RNG seed at $3C.
             ("set_rand", new byte[] { 0x85, 0x3C, 0x60 }),
+            // seed_rng: LDA FRAME_CNT ($01); STA RAND_SEED ($47); RTS  (A5 01 85 47 60)
+            ("seed_rng", new byte[] { 0xA5, 0x01, 0x85, 0x47, 0x60 }),
             // pad_poll: TAY; LDX #$00; LDA #$01; STA $4016  (A8 A2 00 A9 01 8D 16 40)
             ("pad_poll", new byte[] { 0xA8, 0xA2, 0x00, 0xA9, 0x01, 0x8D, 0x16, 0x40 }),
             // pad_state: TAX; LDA $3C,X; LDX #$00; RTS  (AA B5 3C A2 00 60)
@@ -1447,6 +1449,9 @@ class Decompiler
     /// </summary>
     string? DecompileCall(string name, byte? aValue, byte? pushedArg = null)
     {
+        if (TryDecompileNoArgCall(name) is { } noArgCall)
+            return noArgCall;
+
         // Track single-byte vram_adr calls (transpiler omits LDX #$00 for zero addresses)
         if (name == "vram_adr" && aValue.HasValue)
         {
@@ -1492,6 +1497,16 @@ class Decompiler
     }
 
     /// <summary>
+    /// Zero-argument calls whose emitted statement must not depend on whatever
+    /// happened to be loaded into A/X (or pushed) before the JSR.
+    /// </summary>
+    static string? TryDecompileNoArgCall(string name) => name switch
+    {
+        "seed_rng" => "seed_rng();",
+        _ => null,
+    };
+
+    /// <summary>
     /// Drain all pushed arguments from the stack into a list, in push order (first-pushed = first element).
     /// </summary>
     static List<string> DrainPushedArgs(Stack<string> pushedArgs)
@@ -1511,6 +1526,9 @@ class Decompiler
     /// </summary>
     static string? DecompileCallN(string name, string? aArg, List<string> pushedArgs)
     {
+        if (TryDecompileNoArgCall(name) is { } noArgCall)
+            return noArgCall;
+
         return name switch
         {
             // oam_spr(x, y, chrnum, attr, sprid) — 4 pushed + 1 in A
@@ -1543,6 +1561,9 @@ class Decompiler
     /// </summary>
     List<string> DecompileCallXA(string name, byte xValue, byte aValue, ushort? pushedPtr, byte? pushedByte = null)
     {
+        if (TryDecompileNoArgCall(name) is { } noArgCall)
+            return new List<string> { noArgCall };
+
         ushort value16 = (ushort)((xValue << 8) | aValue);
 
         // Track vram_adr targets for CHR RAM tile extraction

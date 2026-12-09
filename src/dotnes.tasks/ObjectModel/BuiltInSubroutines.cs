@@ -2686,6 +2686,19 @@ internal static class BuiltInSubroutines
     }
 
     /// <summary>
+    /// seed_rng (nesdoug) — seed the 8-bit LFSR (rand8) from the NMI frame counter.
+    /// https://github.com/mhughson/mbh-firstnes/blob/8a8bfcf7e0b395350fd97b3e40430ba8182fcf51/game/LIB/nesdoug.s#L802
+    /// </summary>
+    public static Block SeedRng()
+    {
+        var block = new Block(nameof(NESLib.seed_rng));
+        block.Emit(LDA_zpg(STARTUP))
+             .Emit(STA_zpg(RAND_SEED))
+             .Emit(RTS());
+        return block;
+    }
+
+    /// <summary>
     /// set_music_speed (nesdoug) — stub. dotnes uses its own music engine and
     /// does not currently expose a tempo register. This swallows the value so
     /// straight ports of nesdoug-based code still link.

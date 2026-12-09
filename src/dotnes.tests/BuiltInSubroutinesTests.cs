@@ -755,6 +755,7 @@ public class BuiltInSubroutinesTests
         Assert.Equal("set_vram_update", BuiltInSubroutines.SetVramUpdate().Label);
         Assert.Equal("flush_vram_update", BuiltInSubroutines.FlushVramUpdate().Label);
         Assert.Equal("flush_vram_update_nmi", BuiltInSubroutines.FlushVramUpdateNmi().Label);
+        Assert.Equal("seed_rng", BuiltInSubroutines.SeedRng().Label);
         Assert.Equal("nesclock", BuiltInSubroutines.NesClock().Label);
         Assert.Equal("delay", BuiltInSubroutines.Delay().Label);
         Assert.Equal("fade_in", BuiltInSubroutines.FadeIn().Label);
