@@ -80,6 +80,7 @@ partial class Transpiler
         ILInstruction[] instructions,
         HashSet<int> wordLocals,
         Dictionary<string, List<(string Name, int Size)>>? structLayouts,
+        ref Dictionary<string, int>? structSizesByField,
         int closureStructLocalIndex = -1,
         Dictionary<string, int>? closureFieldTypes = null,
         ISet<int>? fixedArrayOffsets = null,
@@ -146,7 +147,7 @@ partial class Transpiler
 
         // Pass 3: Count struct locals accessed via ldloca → stfld/ldfld
         // (These are allocated on first field access, not via stloc)
-        if (structLayouts is not null)
+        if (structLayouts is { Count: > 0 })
         {
             var structLocalsCounted = new HashSet<int>();
             for (int i = 0; i < instructions.Length; i++)
@@ -170,8 +171,8 @@ partial class Transpiler
                             if (closureFieldTypes != null && closureFieldTypes.ContainsKey(fieldName))
                                 break;
 
-                            int structSize = FindStructSizeByField(fieldName, structLayouts);
-                            if (structSize > 0)
+                            structSizesByField ??= BuildStructSizesByField(structLayouts);
+                            if (structSizesByField.TryGetValue(fieldName, out int structSize) && structSize > 0)
                             {
                                 totalBytes += structSize;
                                 structLocalsCounted.Add(ldlocaIdx);
@@ -213,11 +214,12 @@ partial class Transpiler
     {
         // Step 1: Estimate local byte counts for each method
         var localByteCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, int>? structSizesByField = null;
         foreach (var kvp in userMethods)
         {
             var wordLocals = DetectWordLocals(kvp.Value, reflectionCache, kvp.Key);
             localByteCounts[kvp.Key] = EstimateMethodLocalBytes(kvp.Value, wordLocals, structLayouts,
-                closureStructLocalIndex, closureFieldTypes,
+                ref structSizesByField, closureStructLocalIndex, closureFieldTypes,
                 fixedArrayOffsets != null && fixedArrayOffsets.TryGetValue(kvp.Key, out var reservedOffsets) ? reservedOffsets : null,
                 arrayStorage);
         }

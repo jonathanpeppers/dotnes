@@ -37,6 +37,59 @@ public class StructsTests : RoslynTests
     }
 
     [Fact]
+    public void FieldSizeIndexPreservesFirstMatchingLayout()
+    {
+        var layouts = new Dictionary<string, List<(string Name, int Size)>>(StringComparer.Ordinal)
+        {
+            ["Zulu"] = [("Tile", 1), ("Flags", 2)],
+            ["Zero"] = [("Empty", -1), ("Padding", 1)],
+            ["Alpha"] = [("Tile", 2), ("tile", 1), ("Empty", 2)],
+        };
+
+        var sizes = Transpiler.BuildStructSizesByField(layouts);
+
+        Assert.Equal(3, sizes["Tile"]);
+        Assert.Equal(5, sizes["tile"]);
+        Assert.Equal(0, sizes["Empty"]);
+        Assert.False(sizes.ContainsKey("TILE"));
+    }
+
+    [Fact]
+    public void UserMethodStructLocalReservesFullFrameOnce()
+    {
+        using var transpiler = BuildProgram(
+            """
+            caller();
+            while (true) ;
+
+            static void caller()
+            {
+                Actor actor;
+                actor.X = 0x12;
+                actor.Y = 0x34;
+                actor.Flags = 0x56;
+                callee();
+                pal_col(0, actor.X);
+                pal_col(1, actor.Y);
+                pal_col(2, actor.Flags);
+            }
+
+            static void callee()
+            {
+                Marker marker;
+                marker.Tile = 0x7B;
+                pal_col(3, marker.Tile);
+            }
+
+            struct Actor { public byte X, Y, Flags; }
+            struct Marker { public byte Tile; }
+            """, out var program);
+
+        Assert.Contains("A9568D2703", Convert.ToHexString(program.GetMainBlock("caller")));
+        Assert.Contains("A97B8D2803", Convert.ToHexString(program.GetMainBlock("callee")));
+    }
+
+    [Fact]
     public void FieldArithmetic()
     {
         // Read struct fields, do arithmetic, use result
