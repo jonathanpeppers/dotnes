@@ -68,6 +68,8 @@ static void scroll_demo()
 
     while (true)
     {
+        // Only poll for sprite 0 after NMI; reading PPU status at vblank can suppress NMI.
+        ppu_wait_nmi();
         split(x, 0);
 
         if (going_right != 0)
