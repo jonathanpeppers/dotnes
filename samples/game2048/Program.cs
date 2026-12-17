@@ -124,7 +124,7 @@ byte[] tile_row = new byte[4];
 
 byte i = 0, j = 0, k = 0, sprite = 0;
 byte keys = 0, keys_changed = 0, has_changed = 0, game_on = 0;
-byte oam_id = 0, notify = 0, count = 0, counter = 0, state = 0;
+byte notify = 0, count = 0, counter = 0, state = 0;
 byte p0 = 0, p1 = 0, p2 = 0, p3 = 0;
 byte v0 = 0, v1 = 0, v2 = 0, v3 = 0;
 byte sx = 0, sy = 0, rseed = 0;
@@ -246,32 +246,33 @@ while (true)
             prev_map[k] = map[k];
 
         // ----- Show notification sprites -----
-        oam_id = 0;
-        sy = 24;
-        for (i = 0; i < 4; i = (byte)(i + 1))
+        using (var oam = new OamScope())
         {
-            sx = 32;
-            for (j = 0; j < 4; j = (byte)(j + 1))
+            sy = 24;
+            for (i = 0; i < 4; i = (byte)(i + 1))
             {
-                p0 = (byte)(i * 4 + j);
-                notify = (byte)((map[p0] >> 4) & 0x0F);
-                if (notify > 0)
+                sx = 32;
+                for (j = 0; j < 4; j = (byte)(j + 1))
                 {
-                    oam_id = oam_spr((byte)(sx - 4), sy, 0x1A, 0, oam_id);
-                    oam_id = oam_spr((byte)(sx + 4), sy, 0x1B, 0, oam_id);
-                    notify = (byte)(notify - 1);
-                    map[p0] = (byte)((map[p0] & 0x0F) | (byte)(notify << 4));
+                    p0 = (byte)(i * 4 + j);
+                    notify = (byte)((map[p0] >> 4) & 0x0F);
+                    if (notify > 0)
+                    {
+                        oam.spr((byte)(sx - 4), sy, 0x1A, 0);
+                        oam.spr((byte)(sx + 4), sy, 0x1B, 0);
+                        notify = (byte)(notify - 1);
+                        map[p0] = (byte)((map[p0] & 0x0F) | (byte)(notify << 4));
+                    }
+                    else
+                    {
+                        oam.spr(0, 0, 0, 0);
+                        oam.spr(0, 0, 0, 0);
+                    }
+                    sx = (byte)(sx + 48);
                 }
-                else
-                {
-                    oam_id = oam_spr(0, 0, 0, 0, oam_id);
-                    oam_id = oam_spr(0, 0, 0, 0, oam_id);
-                }
-                sx = (byte)(sx + 48);
+                sy = (byte)(sy + 48);
             }
-            sy = (byte)(sy + 48);
         }
-        oam_hide_rest(oam_id);
         ppu_wait_nmi();
 
         // ----- Check state -----

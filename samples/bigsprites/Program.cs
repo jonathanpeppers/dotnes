@@ -42,15 +42,15 @@ ppu_on_all();
 // main loop
 while (true)
 {
-    byte oam_id = 0;
-    for (byte i = 0; i < 8; i = (byte)(i + 1))
+    using (var oam = new OamScope())
     {
-        // In 8x16 mode, use even tile numbers (top tile = N, bottom tile = N+1)
-        oam_id = oam_spr(actor_x[i], actor_y[i], (byte)(i * 2), i, oam_id);
-        actor_x[i] = (byte)(actor_x[i] + actor_dx[i]);
-        actor_y[i] = (byte)(actor_y[i] + actor_dy[i]);
+        for (byte i = 0; i < 8; i = (byte)(i + 1))
+        {
+            // In 8x16 mode, use even tile numbers (top tile = N, bottom tile = N+1)
+            oam.spr(actor_x[i], actor_y[i], (byte)(i * 2), i);
+            actor_x[i] = (byte)(actor_x[i] + actor_dx[i]);
+            actor_y[i] = (byte)(actor_y[i] + actor_dy[i]);
+        }
     }
-    if (oam_id != 0)
-        oam_hide_rest(oam_id);
     ppu_wait_frame();
 }

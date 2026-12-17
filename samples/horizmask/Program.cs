@@ -92,8 +92,10 @@ vram_adr(NTADR_A(0, 3));
 vram_fill(5, 32);
 
 // Set sprite 0 for split
-oam_clear();
-oam_spr(1, 30, 0xa0, 0, 0);
+using (var oam = new OamScope())
+{
+    oam.spr(1, 30, 0xa0, 0);
+}
 
 // Enable VRAM update buffer
 vrambuf_clear();
