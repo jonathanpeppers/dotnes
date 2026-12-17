@@ -50,8 +50,10 @@ vram_fill(0x55, 8);
 
 // set sprite 0 for split detection
 // place at x=1, y=30 (just below status bar), tile 0xa0, attribute 0
-oam_clear();
-oam_spr(1, 30, 0xa0, 0, 0);
+using (var oam = new OamScope())
+{
+    oam.spr(1, 30, 0xa0, 0);
+}
 
 // enable rendering
 ppu_on_all();

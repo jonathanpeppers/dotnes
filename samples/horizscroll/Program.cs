@@ -53,8 +53,10 @@ vram_adr(0x23c0);
 vram_fill(0x55, 8);
 
 // set sprite 0 for split detection
-oam_clear();
-oam_spr(1, 30, 0xa0, 0, 0);
+using (var oam = new OamScope())
+{
+    oam.spr(1, 30, 0xa0, 0);
+}
 
 // clear vram buffer and set NMI to use it
 vrambuf_clear();
