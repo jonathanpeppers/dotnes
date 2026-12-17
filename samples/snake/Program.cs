@@ -68,8 +68,8 @@ static byte play_death()
 }
 
 // --- SETUP ---
-apu_init();
 pal_all(PALETTE);
+apu_init();
 oam_clear();
 
 // initial snake at center, heading right

@@ -54,8 +54,8 @@ static byte play_wall_bounce()
 }
 
 // setup
-apu_init();
 pal_all(PALETTE);
+apu_init();
 oam_clear();
 
 // write initial score
