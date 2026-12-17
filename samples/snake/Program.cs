@@ -2,7 +2,7 @@
 Snake — classic snake game.
 D-pad changes direction (edge-triggered).
 Eat food to grow and score. Game over on wall or self collision.
-APIs: pad_trigger, oam_spr, new OamScope(), rand8, vrambuf_put, ppu_wait_nmi.
+APIs: pad_trigger, oam_spr, new OamScope(), rand8, vrambuf_put, ppu_wait_nmi, apu_play_tone, apu_stop.
 */
 
 #pragma warning disable CS0649, CS0219
@@ -39,6 +39,7 @@ byte food_y = 80;
 byte frame_count = 0;
 byte speed = 8;
 byte game_over = 0;
+byte sfx_frames = 0;
 
 // score digits (tile indices: 0x30='0')
 byte s0 = 0x30;
@@ -54,8 +55,21 @@ byte tmpX = 0;
 byte tmpY = 0;
 byte idx = 0;
 
+static byte play_eat()
+{
+    apu_play_tone(PulseChannel.Pulse1, 0x00A9, APUDuty.Duty25, 8);
+    return 6;
+}
+
+static byte play_death()
+{
+    apu_play_tone(PulseChannel.Pulse1, 0x02F8, APUDuty.Duty50, 9);
+    return 16;
+}
+
 // --- SETUP ---
 pal_all(PALETTE);
+apu_init();
 oam_clear();
 
 // initial snake at center, heading right
@@ -79,6 +93,12 @@ ppu_on_all();
 while (true)
 {
     ppu_wait_nmi();
+    if (sfx_frames != 0)
+    {
+        sfx_frames = (byte)(sfx_frames - 1);
+        if (sfx_frames == 0)
+            apu_stop(PulseChannel.Pulse1);
+    }
     vrambuf_clear();
 
     if (game_over == 0)
@@ -188,8 +208,14 @@ while (true)
                     food_y = (byte)(rand8() & 0xF8);
                     if (food_y < 24) food_y = 24;
                     if (food_y > 208) food_y = 208;
+
+                    if (game_over == 0)
+                        sfx_frames = play_eat();
                 }
             }
+
+            if (game_over != 0)
+                sfx_frames = play_death();
         }
     }
 
