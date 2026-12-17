@@ -204,17 +204,21 @@ while (i < 16)
 
 while (true)
 {
-    byte oam_id = 0;
-    i = 0;
-    while (i < 16)
+    using (var oam = new OamScope())
     {
-        oam_id = oam_meta_spr(actor_x[i], actor_y[i], oam_id, metasprite);
-        i = (byte)(i + 1);
+        i = 0;
+        while (i < 16)
+        {
+            oam.meta_spr(actor_x[i], actor_y[i], metasprite);
+            i = (byte)(i + 1);
+        }
     }
-    if (oam_id != 0) oam_hide_rest(oam_id);
     ppu_wait_frame();
 }
 ```
+
+`OamScope` clears the OAM buffer, tracks the sprite offset for each
+`spr`/`meta_spr` call, and hides any unused sprites when the `using` block ends.
 
 ## Scope
 
