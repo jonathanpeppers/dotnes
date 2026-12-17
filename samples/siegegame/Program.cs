@@ -54,6 +54,7 @@ byte spawnRate = 60;
 PAD lastTrigger = 0;
 byte castleHits = 0;
 byte activeCount = 0;
+byte sfxFrames = 0;
 
 // Temp globals for collision checks (avoids local variable slot collisions)
 byte hitWall = 0;
@@ -176,9 +177,33 @@ static void clear_screen()
     ppu_on_all();
 }
 
+static byte play_wall_placement()
+{
+    apu_play_tone(PulseChannel.Pulse1, 0x013F, APUDuty.Duty25, 7);
+    return 5;
+}
+
+static byte play_castle_hit()
+{
+    apu_play_tone(PulseChannel.Pulse1, 0x0260, APUDuty.Duty50, 9);
+    return 14;
+}
+
+static byte tick_sfx(byte frames)
+{
+    if (frames == 0)
+        return 0;
+
+    byte remaining = (byte)(frames - 1);
+    if (remaining == 0)
+        apu_stop(PulseChannel.Pulse1);
+    return remaining;
+}
+
 // ===== MAIN PROGRAM =====
 
 setup_graphics(palette);
+apu_init();
 
 while (true)
 {
@@ -237,6 +262,7 @@ while (true)
         while (gameState == STATE_PLAY)
         {
             ppu_wait_nmi();
+            sfxFrames = tick_sfx(sfxFrames);
             lastTrigger = pad_trigger(0);
 
             // Cursor movement
@@ -441,6 +467,11 @@ while (true)
                 draw_hud_wave(wave);
                 draw_hud_lives(lives);
             }
+
+            if (castleHits > 0)
+                sfxFrames = play_castle_hit();
+            else if (doPlaceWall != 0)
+                sfxFrames = play_wall_placement();
         }
     }
 
@@ -449,9 +480,15 @@ while (true)
         while (gameState == STATE_OVER)
         {
             ppu_wait_nmi();
+            sfxFrames = tick_sfx(sfxFrames);
             lastTrigger = pad_trigger(0);
             if ((lastTrigger & PAD.A) != 0)
             {
+                if (sfxFrames != 0)
+                {
+                    apu_stop(PulseChannel.Pulse1);
+                    sfxFrames = 0;
+                }
                 clear_screen();
                 gameState = STATE_TITLE;
             }

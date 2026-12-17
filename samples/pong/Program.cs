@@ -3,7 +3,7 @@ Pong — 2-player game.
 Player 1: controller 1 UP/DOWN.
 Player 2: controller 2 UP/DOWN.
 Ball bounces off walls and paddles. Score at top.
-APIs: pad_poll, oam_spr, new OamScope(), vrambuf_put, ppu_wait_nmi.
+APIs: pad_poll, oam_spr, new OamScope(), vrambuf_put, ppu_wait_nmi, apu_play_tone, apu_stop.
 */
 
 byte[] PALETTE = [
@@ -37,7 +37,24 @@ byte s2 = 0x30;
 // display buffer
 byte[] sbuf = new byte[1];
 
+const byte BOUNCE_WALL = 1;
+const byte BOUNCE_PADDLE = 2;
+byte sfx_frames = 0;
+
+static byte play_paddle_bounce()
+{
+    apu_play_tone(PulseChannel.Pulse1, 0x00FD, APUDuty.Duty25, 9);
+    return 5;
+}
+
+static byte play_wall_bounce()
+{
+    apu_play_tone(PulseChannel.Pulse1, 0x017C, APUDuty.Duty25, 8);
+    return 4;
+}
+
 // setup
+apu_init();
 pal_all(PALETTE);
 oam_clear();
 
@@ -54,6 +71,12 @@ ppu_on_all();
 while (true)
 {
     ppu_wait_nmi();
+    if (sfx_frames != 0)
+    {
+        sfx_frames = (byte)(sfx_frames - 1);
+        if (sfx_frames == 0)
+            apu_stop(PulseChannel.Pulse1);
+    }
     vrambuf_clear();
 
     // read controller 1 and move paddle 1
@@ -96,11 +119,14 @@ while (true)
     if (ball_down == 0)
         ball_y = (byte)(ball_y - 1);
 
+    byte bounce = 0;
+
     // top wall bounce
     if (ball_y < 16)
     {
         ball_y = 16;
         ball_down = 1;
+        bounce = BOUNCE_WALL;
     }
 
     // bottom wall bounce
@@ -108,6 +134,7 @@ while (true)
     {
         ball_y = 216;
         ball_down = 0;
+        bounce = BOUNCE_WALL;
     }
 
     // paddle 1 collision (left side) — cheap X pre-check before rect_overlap
@@ -115,6 +142,7 @@ while (true)
     {
         ball_right = 1;
         ball_x = 24;
+        bounce = BOUNCE_PADDLE;
     }
 
     // paddle 2 collision (right side) — cheap X pre-check before rect_overlap
@@ -122,7 +150,13 @@ while (true)
     {
         ball_right = 0;
         ball_x = 224;
+        bounce = BOUNCE_PADDLE;
     }
+
+    if (bounce == BOUNCE_PADDLE)
+        sfx_frames = play_paddle_bounce();
+    else if (bounce == BOUNCE_WALL)
+        sfx_frames = play_wall_bounce();
 
     // player 2 scores (ball passed left edge)
     if (ball_right == 0)
