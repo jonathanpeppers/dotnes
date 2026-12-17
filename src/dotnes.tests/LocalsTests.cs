@@ -289,6 +289,39 @@ public class LocalsTests : ExecutionTests
         Assert.NotEmpty(bytes);
     }
 
+    // Expected = nametable base ($2000/$2400/$2800/$2C00) + row * 32 + column (2 * 32 + 1 = $41).
+    [Theory]
+    [InlineData("NTADR_A", 0x2041)]
+    [InlineData("NTADR_B", 0x2441)]
+    [InlineData("NTADR_C", 0x2841)]
+    [InlineData("NTADR_D", 0x2C41)]
+    public void FoldedNametableAddressStoredInWordLocal(string intrinsic, ushort expectedAddress)
+    {
+        // Bytes written to PPUADDR ($2006) by vram_adr: high byte first, then low byte.
+        var writes = new List<byte>();
+        ExecuteProgram($$"""
+            // Constant args: the address is folded at compile time into A:X
+            ushort address = {{intrinsic}}(1, 2);
+            // Runtime condition keeps the local (and its store) from being optimized away
+            if (peek(0x6000) != 0)
+                address = 0x1234;
+            vram_adr(address);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu => cpu.WriteBus = (address, value) =>
+            {
+                if (address == 0x2006)
+                    writes.Add(value);
+                // Still apply the write so the program behaves normally
+                cpu.Memory[address] = value;
+            });
+
+        byte hi = (byte)(expectedAddress >> 8);
+        byte lo = (byte)expectedAddress;
+        Assert.Equal(new[] { hi, lo }, writes);
+    }
+
     [Fact]
     public void ByteMaxValue()
     {
