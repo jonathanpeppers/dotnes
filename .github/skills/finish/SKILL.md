@@ -48,12 +48,16 @@ smallest reliable check.
 If the change adds or modifies a sample, consider using the repository's
 screenshot or recording scripts so reviewers can see its behavior.
 
-## 4. Rubber-duck review
+## 4. Independent review
 
-Always ask a rubber-duck reviewer to inspect the full diff, even for a small
-change. Use the `task` tool with `agent_type: rubber-duck`. Give it the intended
-base, the change's goal, and the complete diff. Fix confirmed bugs within scope,
-then rerun the validation affected by those fixes. Ignore style-only feedback.
+Always request an independent review of the full diff, even for a small change.
+Prefer the `task` tool with `agent_type: rubber-duck`; if unavailable, use
+another independent review agent available in the host, such as `code-review`,
+with the intended base, the change's goal, and the complete diff. If no
+independent reviewer is available or permitted, explain that and ask the user
+whether to proceed without the review. Do not claim a review occurred if it did
+not. Fix confirmed bugs within scope, then rerun the validation affected by
+those fixes. Ignore style-only feedback.
 
 ## 5. Commit and publish
 
@@ -64,7 +68,8 @@ prohibits a remote write, ask for clear permission before the first such write.
 Never amend a commit. Do not rewrite a branch already pushed to `origin` without
 the user's confirmation. If the branch is already published and changes are
 needed, prefer a new commit. Do not push until the complete change is ready.
-Include the repository's required `Co-authored-by` trailer in commits.
+Include this trailer in commits:
+`Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>`
 
 When opening a PR, use the repository's standard GitHub PR workflow. Keep the
 description short and plain Markdown: explain why before what, with no filler.
