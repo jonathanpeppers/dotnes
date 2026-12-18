@@ -4,7 +4,7 @@ using Xunit.Abstractions;
 
 namespace dotnes.tests;
 
-public class ExceptionsTests : RoslynTests
+public class ExceptionsTests : ExecutionTests
 {
     public ExceptionsTests(ITestOutputHelper output) : base(output) { }
 
@@ -65,5 +65,38 @@ public class ExceptionsTests : RoslynTests
                 while (true) ;
                 """));
         Assert.Contains("try/catch", ex.Message);
+    }
+
+    [Fact]
+    public void FinallyPreservesFoldedAddressAndToneArguments()
+    {
+        var ppuWrites = new List<byte>();
+        var cpu = ExecuteProgram("""
+            ushort address;
+            try
+            {
+                poke(0x6100, 1);
+            }
+            finally
+            {
+                address = NTADR_A(1, 2);
+                apu_play_tone(PulseChannel.Pulse1, 0x0180, APUDuty.Duty25, 10);
+            }
+            vram_adr(address);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu => cpu.WriteBus = (address, value) =>
+            {
+                if (address == NESConstants.PPU_ADDR)
+                    ppuWrites.Add(value);
+                cpu.Memory[address] = value;
+            });
+
+        Assert.Equal(new byte[] { 0x20, 0x41 }, ppuWrites);
+        Assert.Equal(0x7A, cpu.Memory[0x4000]);
+        Assert.Equal(0x80, cpu.Memory[0x4002]);
+        Assert.Equal(0x01, cpu.Memory[0x4003]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 }

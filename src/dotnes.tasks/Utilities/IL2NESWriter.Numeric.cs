@@ -37,7 +37,7 @@ partial class IL2NESWriter
         }
         if (Instructions != null)
         {
-            _numericValues = new ILValueAnalysis(Instructions, _reflectionCache);
+            _numericValues = new ILValueAnalysis(Instructions, _reflectionCache, TryFinallyRegions);
             if (_numericTypes != null)
                 _compactIntLocals = new NumericRangeAnalysis(Instructions, _numericTypes, methods, _reflectionCache,
                     fields, closureFields)
@@ -330,11 +330,85 @@ partial class IL2NESWriter
         }
     }
 
-    // The constant NTADR path loads A:X without setting the normal word flag.
-    bool HasFoldedNametableAddressInAX(int producerIndex) =>
-        producerIndex >= 0 && producerIndex == Index - 1 && !_ntadrRuntimeResult && Instructions != null
-        && Instructions[producerIndex] is { OpCode: ILOpCode.Call, String: nameof(NES.NESLib.NTADR_A)
-            or nameof(NES.NESLib.NTADR_B) or nameof(NES.NESLib.NTADR_C) or nameof(NES.NESLib.NTADR_D) };
+    // Detect a folded NTADR result still in A:X through straight-line dup/nop.
+    // Setting the word flag in the emitter would change the instruction sequence
+    // that the string VRAM buffer call expects.
+    bool HasFoldedNametableAddressInAX(int producerIndex)
+    {
+        if (producerIndex < 0 || producerIndex >= Index || _ntadrRuntimeResult || Instructions == null
+            || Instructions[producerIndex] is not { OpCode: ILOpCode.Call, String: nameof(NES.NESLib.NTADR_A)
+                or nameof(NES.NESLib.NTADR_B) or nameof(NES.NESLib.NTADR_C) or nameof(NES.NESLib.NTADR_D) })
+            return false;
+
+        // A straight-line dup copies the producer on the IL stack without changing A:X.
+        for (int i = producerIndex + 1; i <= Index; i++)
+        {
+            if ((i < Index && Instructions[i].OpCode is not (ILOpCode.Dup or ILOpCode.Nop))
+                || (_numericValues != null && _numericValues.Predecessors[i].Any(p => p != i - 1)))
+                return false;
+        }
+        return true;
+    }
+
+    // Removes the tail of the folded NTADR load before a buffer call reloads the
+    // address. An assignment such as vrambuf_put(address = NTADR_A(1, 2), ...)
+    // ends with the word-local STA/STX, which still needs that load, so keep it.
+    void RemoveFoldedNametableLoad()
+    {
+        var block = CurrentBlock!;
+        if (block.Count == 0 || block[block.Count - 1] is not { Opcode: Opcode.STX, Mode: AddressMode.Absolute })
+            RemoveLastInstructions(2);
+    }
+
+    ushort? GetVramAddressLocal()
+    {
+        if (Instructions == null || _numericValues?.Inputs[Index] is not { Length: 2 or 3 } inputs || inputs[0] < 0)
+            return null;
+
+        int producer = inputs[0], data = inputs[1];
+        int? localIndex = Instructions[producer].GetLdlocIndex();
+        // Only use a store if it runs on every path from the producer to the data argument.
+        int? assignedLocal = null;
+        for (int i = producer + 1; i <= data; i++)
+        {
+            if (_numericValues.Predecessors[i].Any(p => p != i - 1))
+            {
+                assignedLocal = null;
+                break;
+            }
+            if (i == data)
+                break;
+            if (Instructions[i].GetStlocIndex() is int storedLocal
+                && _numericValues.Inputs[i] is { Length: 1 } store && store[0] == producer)
+                assignedLocal = storedLocal;
+            else if (Instructions[i].OpCode is not (ILOpCode.Dup or ILOpCode.Nop))
+            {
+                assignedLocal = null;
+                break;
+            }
+        }
+
+        localIndex = assignedLocal ?? localIndex;
+        return localIndex.HasValue && Locals.TryGetValue(localIndex.Value, out var address)
+            && address.IsWord && address.Address is int location ? (ushort)location : null;
+    }
+
+    void EmitVramAddressFromLocal(ushort address, byte flag)
+    {
+        var block = CurrentBlock!;
+        if (block.Count >= 2
+            && block[block.Count - 2] is { Opcode: Opcode.LDA, Operand: AbsoluteOperand lo }
+            && lo.Address == address
+            && block[block.Count - 1] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand hi }
+            && hi.Address == address + 1)
+            RemoveLastInstructions(2);
+        Emit(Opcode.LDA, AddressMode.Absolute, (ushort)(address + 1));
+        if (flag != 0)
+            Emit(Opcode.ORA, AddressMode.Immediate, flag);
+        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
+        Emit(Opcode.LDA, AddressMode.Absolute, address);
+        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
+    }
 
     void WriteNumericConversion(ILOpCode code)
     {
@@ -352,10 +426,9 @@ partial class IL2NESWriter
                 {
                     int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 1
                         ? _numericValues.Inputs[Index][0] : -1;
-                    bool addressAlreadyInAX = HasFoldedNametableAddressInAX(producer);
                     if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant)
                         Emit(Opcode.LDX, AddressMode.Immediate, (byte)(constant >> 8));
-                    else if (!addressAlreadyInAX)
+                    else if (!HasFoldedNametableAddressInAX(producer))
                         EmitNumericExtension(SignedNumericType(NumericType(producer)));
                     _ushortInAX = true;
                 }

@@ -131,7 +131,33 @@ partial class IL2NESWriter
             case ILOpCode.Pop:
                 if (Stack.Count > 0)
                     Stack.Pop();
-                _runtimeValueInA = false;
+                int poppedProducer = _numericValues?.Inputs[Index] is { Length: 1 } popInputs ? popInputs[0] : -1;
+                var remaining = _numericValues?.Outputs[Index];
+                bool poppedWord = _ushortInAX || HasFoldedNametableAddressInAX(poppedProducer);
+                int wordProducer = poppedWord ? poppedProducer : -1;
+                // conv.u1 changes the IL producer but does not touch A or X.
+                if (_dupPreservedUshortHi && poppedProducer >= 0 && poppedProducer == Index - 1
+                    && Instructions![poppedProducer].OpCode == ILOpCode.Conv_u1
+                    && _numericValues!.Inputs[poppedProducer] is { Length: 1 } conversion
+                    && !_numericValues.Predecessors[Index].Any(p => p != poppedProducer))
+                    wordProducer = conversion[0];
+                if (wordProducer >= 0 && remaining is { Length: > 0 }
+                    && remaining[remaining.Length - 1] == wordProducer)
+                {
+                    _ushortInAX = true;
+                    _dupPreservedUshortHi &= Array.IndexOf(remaining, wordProducer) != remaining.Length - 1;
+                }
+                else
+                {
+                    if (poppedWord && Stack.Count == 0)
+                    {
+                        LastLDA = false;
+                        _immediateInA = null;
+                    }
+                    _runtimeValueInA = false;
+                    _ushortInAX = false;
+                    _dupPreservedUshortHi = false;
+                }
                 _dupCascadeActive = false;
                 _dupPendingSave = false;
                 break;
@@ -1969,6 +1995,8 @@ partial class IL2NESWriter
                 EmitJSR("pushax");
                 UsedMethods?.Add("pushax");
                 Emit(Opcode.LDX, AddressMode.Immediate, 0x00);
+                // The string pointer replaced any word value in A:X.
+                _ushortInAX = false;
                 if (operand.Length > byte.MaxValue)
                 {
                     WriteLdc(checked((ushort)operand.Length));
@@ -2752,15 +2780,9 @@ partial class IL2NESWriter
                                 int period = Stack.Pop();
                                 int channel = Stack.Pop();
 
-                                if (_runtimeValueInA || _lastLoadedLocalIndex.HasValue || _lastStaticFieldAddress.HasValue)
-                                    throw new TranspileException("apu_play_tone requires all arguments to be compile-time constants.", MethodName);
+                                RemoveToneArgumentSetup();
                                 if (channel is not (0 or 1))
                                     throw new TranspileException($"apu_play_tone channel must be 0 (Pulse1) or 1 (Pulse2), got {channel}.", MethodName);
-
-                                // Remove previously emitted arg-loading instructions.
-                                // When period > 255 it was loaded as ushort (LDX+LDA+JSR pushax = 3),
-                                // otherwise as byte (JSR pusha+LDA = 2). Other args are always bytes.
-                                RemoveLastInstructions(period > byte.MaxValue ? 8 : 7);
 
                                 ushort baseAddr = (ushort)(NESLib.APU_PULSE1_CTRL + channel * 4);
 
@@ -3248,28 +3270,16 @@ partial class IL2NESWriter
                                         Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
                                     }
                                 }
-                                else if (block.Count >= 2
-                                    && block[block.Count - 1] is { Opcode: Opcode.LDX, Mode: AddressMode.Absolute } ldxInstr
-                                    && block[block.Count - 2] is { Opcode: Opcode.LDA, Mode: AddressMode.Absolute } ldaInstr)
+                                else if (GetVramAddressLocal() is ushort addressLocal)
                                 {
-                                    // Address loaded from a ushort local (LDA $lo, LDX $hi)
-                                    ushort loAddr = ((AbsoluteOperand)ldaInstr.Operand!).Address;
-                                    ushort hiAddr = ((AbsoluteOperand)ldxInstr.Operand!).Address;
-                                    RemoveLastInstructions(2);
-                                    Emit(Opcode.LDA, AddressMode.Absolute, hiAddr);
-                                    if (isVertical)
-                                        Emit(Opcode.ORA, AddressMode.Immediate, NT_UPD_VERT);
-                                    Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
-                                    Emit(Opcode.LDA, AddressMode.Absolute, loAddr);
-                                    Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
+                                    EmitVramAddressFromLocal(addressLocal, isVertical ? NT_UPD_VERT : (byte)0);
                                 }
                                 else
                                 {
                                     // Compile-time NTADR
                                     byte addrHi = (byte)(addr >> 8);
                                     byte addrLo = (byte)(addr & 0xFF);
-                                    // Remove the compile-time NTADR instructions (LDX #hi, LDA #lo)
-                                    RemoveLastInstructions(2);
+                                    RemoveFoldedNametableLoad();
                                     Emit(Opcode.LDA, AddressMode.Immediate, isVertical ? (byte)(addrHi | NT_UPD_VERT) : addrHi);
                                     Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
                                     Emit(Opcode.LDA, AddressMode.Immediate, addrLo);
@@ -3312,13 +3322,19 @@ partial class IL2NESWriter
                                 }
                                 else
                                 {
-                                    byte addrHi = (byte)(addr >> 8);
-                                    byte addrLo = (byte)(addr & 0xFF);
-                                    RemoveLastInstructions(7);
-                                    Emit(Opcode.LDA, AddressMode.Immediate, (byte)(addrHi | NT_UPD_HORZ));
-                                    Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
-                                    Emit(Opcode.LDA, AddressMode.Immediate, addrLo);
-                                    Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
+                                    RemoveLastInstructions(5); // Ldstr pointer and length
+                                    if (GetVramAddressLocal() is ushort addressLocal)
+                                    {
+                                        EmitVramAddressFromLocal(addressLocal, NT_UPD_HORZ);
+                                    }
+                                    else
+                                    {
+                                        RemoveFoldedNametableLoad();
+                                        Emit(Opcode.LDA, AddressMode.Immediate, (byte)((addr >> 8) | NT_UPD_HORZ));
+                                        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
+                                        Emit(Opcode.LDA, AddressMode.Immediate, (byte)addr);
+                                        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
+                                    }
                                 }
                                 EmitWithLabel(Opcode.LDA, AddressMode.Immediate_LowByte, strLabel);
                                 Emit(Opcode.STA, AddressMode.ZeroPage, ptr1);

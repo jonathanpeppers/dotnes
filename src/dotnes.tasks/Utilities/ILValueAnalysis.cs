@@ -24,7 +24,7 @@ sealed class ILValueAnalysis
     public bool[] ProducesValue { get; }
     public bool[] Escapes { get; }
 
-    public ILValueAnalysis(ILInstruction[] instructions, ReflectionCache reflection)
+    public ILValueAnalysis(ILInstruction[] instructions, ReflectionCache reflection, TryFinallyRegion[]? finallyRegions = null)
     {
         Inputs = Enumerable.Range(0, instructions.Length).Select(_ => Array.Empty<int>()).ToArray();
         Outputs = Enumerable.Range(0, instructions.Length).Select(_ => Array.Empty<int>()).ToArray();
@@ -40,6 +40,19 @@ sealed class ILValueAnalysis
         {
             states[0] = Array.Empty<int>();
             pending.Enqueue(0);
+        }
+        // A leave edge targets the continuation in IL. A finally handler starts
+        // with its own empty evaluation stack and must be visited separately.
+        if (finallyRegions != null)
+        {
+            foreach (var region in finallyRegions)
+            {
+                if (offsets.TryGetValue(region.HandlerOffset, out int entry) && states[entry] == null)
+                {
+                    states[entry] = Array.Empty<int>();
+                    pending.Enqueue(entry);
+                }
+            }
         }
 
         void Escape(IEnumerable<int> values)

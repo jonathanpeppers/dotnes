@@ -72,14 +72,13 @@ partial class IL2NESWriter
         if (local.Address is null)
             throw new ArgumentNullException(nameof(local.Address));
 
-        // Storing a local clobbers A/X
         _firstAndAfterPadPoll = false;
-        bool valueIsWord = _ushortInAX || HasFoldedNametableAddressInAX(Index - 1);
-        if (local.IsWord && !valueIsWord && _numericValues != null
-            && _numericValues.Inputs[Index].Length == 1
-            && SignedNumericType(NumericType(_numericValues.Inputs[Index][0])))
+        var inputs = _numericValues?.Inputs[Index];
+        int producer = inputs is { Length: 1 } ? inputs[0] : -1;
+        bool valueIsWord = _ushortInAX || HasFoldedNametableAddressInAX(inputs == null ? Index - 1 : producer);
+        if (local.IsWord && !valueIsWord && SignedNumericType(NumericType(producer)))
         {
-            if (Instructions![_numericValues.Inputs[Index][0]].GetLdcValue() is int constant)
+            if (Instructions![producer].GetLdcValue() is int constant)
                 Emit(Opcode.LDX, AddressMode.Immediate, (byte)(constant >> 8));
             else
                 EmitNumericExtension(signed: true);
@@ -163,6 +162,15 @@ partial class IL2NESWriter
             {
                 Emit(Opcode.STX, AddressMode.Absolute, (ushort)(local.Address + 1));
                 _immediateInA = null;
+                // STA/STX leave a duplicated value available to the next consumer.
+                if (producer >= 0 && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                    && outputs[outputs.Length - 1] == producer)
+                {
+                    _ushortInAX = true;
+                    // A:X now tracks the last copy; a stale dup marker would make a later byte shift use X.
+                    if (_dupPreservedUshortHi && Array.IndexOf(outputs, producer) == outputs.Length - 1)
+                        _dupPreservedUshortHi = false;
+                }
             }
             else
             {

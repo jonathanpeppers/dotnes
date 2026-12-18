@@ -4,7 +4,7 @@ using Xunit.Abstractions;
 
 namespace dotnes.tests;
 
-public class ApuTests : RoslynTests
+public class ApuTests : ExecutionTests
 {
     public ApuTests(ITestOutputHelper output) : base(output) { }
 
@@ -100,5 +100,60 @@ public class ApuTests : RoslynTests
 
         var hex = Convert.ToHexString(bytes);
         Assert.Contains("A930" + "8D0440", hex);   // LDA #$30, STA $4004
+    }
+
+    [Fact]
+    public void PlayTone_AssignedPeriodKeepsSoftwareStackBalanced()
+    {
+        var cpu = ExecuteProgram("""
+            ushort period = 0;
+            apu_play_tone(PulseChannel.Pulse1, period = 0x0123, APUDuty.Duty25, 10);
+            if (peek(0x6000) != 0)
+                period = 0;
+            vram_adr(period);
+            apu_play_tone(PulseChannel.Pulse1, period = 0x0180, APUDuty.Duty25, 10);
+            if (peek(0x6000) != 0)
+                period = 0;
+            vram_adr(period);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(0x7A, cpu.Memory[0x4000]);
+        Assert.Equal(0x80, cpu.Memory[0x4002]);
+        Assert.Equal(0x01, cpu.Memory[0x4003]);
+        Assert.Equal(0x0180, cpu.Memory[0x0325] | cpu.Memory[0x0326] << 8);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Fact]
+    public void PlayTone_RejectsRuntimeVolume()
+    {
+        var error = Assert.Throws<TranspileException>(() => GetProgramBytes("""
+            apu_play_tone(PulseChannel.Pulse1, 0x0180, APUDuty.Duty25, peek(0x6000));
+            while (true) ;
+            """));
+
+        Assert.Contains("apu_play_tone requires all arguments to be compile-time constants.", error.Message);
+    }
+
+    [Fact]
+    public void PlayTone_AssignedVolumeKeepsSoftwareStackBalanced()
+    {
+        var cpu = ExecuteProgram("""
+            byte volume;
+            apu_play_tone(PulseChannel.Pulse1, 0x0180, APUDuty.Duty25, volume = 10);
+            if (peek(0x6000) != 0)
+                volume = 0;
+            poke(0x6100, volume);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(0x7A, cpu.Memory[0x4000]);
+        Assert.Equal(10, cpu.Memory[0x6100]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 }
