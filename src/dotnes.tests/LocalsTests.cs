@@ -364,6 +364,31 @@ public class LocalsTests : ExecutionTests
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 
+    [Theory]
+    [InlineData(0, 0x60, 0x41, "address")]
+    [InlineData(1, 0x64, 0x62, "address")]
+    [InlineData(0, 0x60, 0x41, "copy = address")]
+    [InlineData(1, 0x64, 0x62, "copy = address")]
+    public void StringVramBufferUsesRuntimeWordLocalAddress(byte branch, byte expectedHigh, byte expectedLow, string argument)
+    {
+        var cpu = ExecuteProgram($$"""
+            ushort address = NTADR_A(1, 2);
+            if (peek(0x6000) != 0)
+                address = NTADR_B(2, 3);
+            ushort copy = 0;
+            vrambuf_put({{argument}}, "B");
+            if (peek(0x6001) != 0)
+                copy = 0;
+            vram_adr(copy);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu => cpu.Memory[0x6000] = branch);
+
+        Assert.Equal(new byte[] { expectedHigh, expectedLow, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
     [Fact]
     public void ByteMaxValue()
     {

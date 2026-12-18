@@ -83,6 +83,113 @@ public class IL2NESWriterTests
     }
 
     [Fact]
+    public void PopPreservesWordStateOnlyWhenDuplicateRemains()
+    {
+        using var writer = GetWriter();
+        writer.Variables.WordLocals.Add(0);
+        writer.Instructions =
+        [
+            new(ILOpCode.Ldc_i4, Integer: 0x2041, Offset: 0),
+            new(ILOpCode.Dup, Offset: 5),
+            new(ILOpCode.Pop, Offset: 6),
+            new(ILOpCode.Stloc_0, Offset: 7),
+        ];
+        writer.ConfigureNumericTypes(new Dictionary<string, MethodNumericTypes>
+        {
+            ["main"] = new([], [PrimitiveTypeCode.UInt16], PrimitiveTypeCode.Void),
+        });
+
+        foreach (var instruction in writer.Instructions)
+        {
+            writer.Index = Array.IndexOf(writer.Instructions, instruction);
+            writer.RecordBlockCount(instruction.Offset);
+            if (instruction.Integer is int value)
+                writer.Write(instruction, value);
+            else
+                writer.Write(instruction);
+        }
+
+        Assert.Contains(writer.CurrentBlock!.InstructionsWithLabels.Select(entry => entry.Instruction), instruction =>
+            instruction.Opcode == Opcode.STX
+            && instruction.Operand is AbsoluteOperand address && address.Address == 0x0326);
+    }
+
+    [Fact]
+    public void PopLastWordBeforeByteCallDoesNotPushDiscardedValue()
+    {
+        using var writer = GetWriter();
+        writer.Instructions =
+        [
+            new(ILOpCode.Ldc_i4, Integer: 0x2041, Offset: 0),
+            new(ILOpCode.Pop, Offset: 5),
+            new(ILOpCode.Ldc_i4_0, Offset: 6),
+            new(ILOpCode.Ldc_i4_s, Integer: 0x2A, Offset: 7),
+            new(ILOpCode.Call, String: nameof(pal_col), Offset: 9),
+        ];
+        writer.ConfigureNumericTypes(new Dictionary<string, MethodNumericTypes>
+        {
+            ["main"] = new([], [], PrimitiveTypeCode.Void),
+        });
+
+        writer.Labels[nameof(pal_col)] = 0x823E;
+        foreach (var instruction in writer.Instructions)
+        {
+            writer.Index = Array.IndexOf(writer.Instructions, instruction);
+            writer.RecordBlockCount(instruction.Offset);
+            if (instruction.Integer is int value)
+                writer.Write(instruction, value);
+            else if (instruction.String is string operand)
+                writer.Write(instruction, operand);
+            else
+                writer.Write(instruction);
+        }
+
+        var pushes = writer.CurrentBlock!.InstructionsWithLabels.Select(entry => entry.Instruction)
+            .Where(instruction => instruction is { Opcode: Opcode.JSR, Operand: LabelOperand { Label: "pusha" or "pushax" } });
+        Assert.Equal("pusha", Assert.IsType<LabelOperand>(Assert.Single(pushes).Operand).Label);
+    }
+
+    [Fact]
+    public void PlayToneWithDuplicatedPeriodKeepsStoreWithoutPushingArguments()
+    {
+        using var writer = GetWriter();
+        writer.Variables.WordLocals.Add(0);
+        writer.Instructions =
+        [
+            new(ILOpCode.Ldc_i4_0, Offset: 0),
+            new(ILOpCode.Ldc_i4, Integer: 0x0180, Offset: 1),
+            new(ILOpCode.Dup, Offset: 6),
+            new(ILOpCode.Stloc_0, Offset: 7),
+            new(ILOpCode.Ldc_i4_1, Offset: 8),
+            new(ILOpCode.Ldc_i4_s, Integer: 10, Offset: 9),
+            new(ILOpCode.Call, String: nameof(apu_play_tone), Offset: 11),
+        ];
+        writer.ConfigureNumericTypes(new Dictionary<string, MethodNumericTypes>
+        {
+            ["main"] = new([], [PrimitiveTypeCode.UInt16], PrimitiveTypeCode.Void),
+        });
+
+        for (int i = 0; i < writer.Instructions.Length; i++)
+        {
+            var instruction = writer.Instructions[i];
+            writer.Index = i;
+            writer.RecordBlockCount(instruction.Offset);
+            if (instruction.Integer is int value)
+                writer.Write(instruction, value);
+            else if (instruction.String is string operand)
+                writer.Write(instruction, operand);
+            else
+                writer.Write(instruction);
+        }
+
+        var instructions = writer.CurrentBlock!.InstructionsWithLabels.Select(entry => entry.Instruction);
+        Assert.Contains(instructions, instruction =>
+            instruction is { Opcode: Opcode.STX, Operand: AbsoluteOperand { Address: 0x0326 } });
+        Assert.DoesNotContain(instructions, instruction =>
+            instruction is { Opcode: Opcode.JSR, Operand: LabelOperand { Label: "pusha" or "pushax" } });
+    }
+
+    [Fact]
     public Task Write_Main_attributetable()
     {
         using var writer = GetWriter();

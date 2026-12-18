@@ -359,6 +359,25 @@ partial class IL2NESWriter
             RemoveLastInstructions(2);
     }
 
+    ushort? GetStringVramAddressLocal()
+    {
+        if (Instructions == null || _numericValues?.Inputs[Index] is not { Length: 2 } inputs || inputs[0] < 0)
+            return null;
+
+        int producer = inputs[0], text = inputs[1];
+        int? localIndex = Instructions[producer].GetLdlocIndex();
+        // An assignment expression keeps the original producer on the stack, not a local load.
+        for (int i = producer + 1; i < text; i++)
+        {
+            if (Instructions[i].GetStlocIndex() is int storedLocal
+                && _numericValues.Inputs[i] is { Length: 1 } store && store[0] == producer)
+                localIndex = storedLocal;
+        }
+
+        return localIndex.HasValue && Locals.TryGetValue(localIndex.Value, out var address)
+            && address.IsWord && address.Address is int location ? (ushort)location : null;
+    }
+
     void WriteNumericConversion(ILOpCode code)
     {
         int value = Stack.Count > 0 ? Stack.Pop() : 0;
