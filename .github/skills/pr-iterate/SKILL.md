@@ -150,7 +150,7 @@ If CI fails:
    git add -A
    git commit -m "Fix: <description>
 
-   Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+   Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"
    git push origin <branch>
    ```
 5. **Monitor the new CI run**: Go back to step 6
@@ -257,4 +257,4 @@ Once all checks pass:
 - **Use `Start-Process` with redirected output** for `dotnet test` — it hangs in
   interactive PowerShell due to MSBuild terminal output
 - **Prefix all GitHub comments/reviews with 🤖**
-- **Include the Co-authored-by trailer** in all commits
+- **Include `Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>`** in all commits

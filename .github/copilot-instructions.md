@@ -40,6 +40,7 @@ cd samples/hello && dotnet run  # Build + run in emulator
 ### Diagnostic Scripts
 
 > **💡 Skills available:**
+> - `finish` — simplify, validate, and prepare a dotnes change for a pull request; use `pr-iterate` for existing PR iteration.
 > - `nes-rom-debug` — Static binary analysis: disassembly, byte comparison, IL dump. Use when investigating transpiler output or comparing ROMs.
 > - `nes-emu-debug` — Dynamic runtime analysis: run ROMs headlessly in MesenCE to inspect memory, palette, nametable, screen buffer, CPU/PPU state. Use when a ROM doesn't display correctly or you need to verify runtime behavior.
 
