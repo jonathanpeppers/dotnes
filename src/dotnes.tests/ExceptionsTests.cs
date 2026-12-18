@@ -99,4 +99,26 @@ public class ExceptionsTests : ExecutionTests
         Assert.Equal(0x01, cpu.Memory[0x4003]);
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
+
+    [Fact]
+    public void FinallyMemoryCallsUseHandlerOperands()
+    {
+        var cpu = ExecuteProgram("""
+            try
+            {
+                poke(0x6000, 0x2A);
+            }
+            finally
+            {
+                byte value = peek(0x6000);
+                poke(0x6001, value);
+            }
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(0x2A, cpu.Memory[0x6001]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
 }

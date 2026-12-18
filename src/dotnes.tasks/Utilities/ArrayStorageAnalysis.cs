@@ -22,10 +22,12 @@ sealed class ArrayStorageAnalysis
     readonly IReadOnlyDictionary<ILInstruction[], bool[]> parameters;
 
     public ArrayStorageAnalysis(IEnumerable<ILInstruction[]> instructions, ReflectionCache reflection,
-        IReadOnlyDictionary<ILInstruction[], bool[]>? arrayParameters = null)
+        IReadOnlyDictionary<ILInstruction[], bool[]>? arrayParameters = null,
+        Func<ILInstruction[], TryFinallyRegion[]?>? finallyRegionsFor = null)
     {
         parameters = arrayParameters ?? new Dictionary<ILInstruction[], bool[]>();
-        methods = instructions.ToDictionary(il => il, il => new ILValueAnalysis(il, reflection));
+        methods = instructions.ToDictionary(il => il,
+            il => new ILValueAnalysis(il, reflection, finallyRegionsFor?.Invoke(il)));
         foreach (var pair in methods)
         {
             var il = pair.Key;

@@ -9,11 +9,12 @@ namespace dotnes;
 /// </summary>
 static class ArrayReferenceLowering
 {
-    public static ILInstruction[] Rewrite(ILInstruction[] instructions, ReflectionCache reflection)
+    public static ILInstruction[] Rewrite(ILInstruction[] instructions, ReflectionCache reflection,
+        TryFinallyRegion[]? finallyRegions = null)
     {
         if (!instructions.Any(i => i.OpCode == ILOpCode.Ldelema && i.String == "Byte"))
             return instructions;
-        var analysis = new ILValueAnalysis(instructions, reflection);
+        var analysis = new ILValueAnalysis(instructions, reflection, finallyRegions);
         var replacements = new Dictionary<int, ILInstruction[]>();
         int nextOffset = Math.Min(-1, instructions.Min(i => i.Offset) - 1);
 

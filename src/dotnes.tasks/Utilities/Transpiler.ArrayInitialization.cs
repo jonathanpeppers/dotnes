@@ -7,7 +7,8 @@ partial class Transpiler
 {
     static void ValidateStaticArrayInitialization(ILInstruction[] main,
         IReadOnlyDictionary<string, ILInstruction[]> methods, ReflectionCache reflection,
-        IEnumerable<string> aliasNames, IReadOnlyDictionary<ILInstruction[], HashSet<int>> provenStores)
+        IEnumerable<string> aliasNames, IReadOnlyDictionary<ILInstruction[], HashSet<int>> provenStores,
+        Func<ILInstruction[], TryFinallyRegion[]?>? finallyRegionsFor = null)
     {
         var aliases = new HashSet<string>(aliasNames, StringComparer.Ordinal);
         if (aliases.Count == 0)
@@ -15,7 +16,8 @@ partial class Transpiler
 
         var bodies = methods.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         bodies.Add("main", main);
-        var analyses = bodies.ToDictionary(pair => pair.Key, pair => new ILValueAnalysis(pair.Value, reflection));
+        var analyses = bodies.ToDictionary(pair => pair.Key,
+            pair => new ILValueAnalysis(pair.Value, reflection, finallyRegionsFor?.Invoke(pair.Value)));
         var initializes = bodies.ToDictionary(pair => pair.Key, _ => new HashSet<string>());
         var requires = bodies.ToDictionary(pair => pair.Key, _ => new HashSet<string>());
         var incoming = new Dictionary<string, HashSet<string>[]>();

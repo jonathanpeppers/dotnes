@@ -395,9 +395,9 @@ partial class Transpiler : IDisposable
         var externNames = new HashSet<string>(ExternMethods.Keys, StringComparer.Ordinal);
         var structLayouts = DetectStructLayouts();
 
-        instructions = InlineByteExpressions(instructions, reflectionCache, "main");
+        instructions = InlineByteExpressions(instructions, reflectionCache, "main", FinallyRegions("main"));
         foreach (var name in UserMethods.Keys.ToArray())
-            UserMethods[name] = InlineByteExpressions(UserMethods[name], reflectionCache, name);
+            UserMethods[name] = InlineByteExpressions(UserMethods[name], reflectionCache, name, FinallyRegions(name));
 
         // Pre-allocate user-defined static fields so all methods share the same addresses
         var (staticFields, wordStaticFields, staticFieldBytes, staticArrayFields) = PreAllocateStaticFields(instructions);
@@ -410,6 +410,18 @@ partial class Transpiler : IDisposable
                 throw new TranspileException("Managed MMC3 mapper context exceeds available static RAM.");
         }
         var numericFieldTypes = GetNumericFieldTypes();
+        TryFinallyRegion[]? FinallyRegions(string method) =>
+            method == "main" ? MainExceptionRegions.Length > 0 ? MainExceptionRegions : null
+                : UserMethodExceptionRegions.TryGetValue(method, out var regions) ? regions : null;
+        TryFinallyRegion[]? FinallyRegionsForBody(ILInstruction[] body)
+        {
+            if (ReferenceEquals(body, instructions))
+                return FinallyRegions("main");
+            foreach (var method in UserMethods)
+                if (ReferenceEquals(method.Value, body))
+                    return FinallyRegions(method.Key);
+            return null;
+        }
 
         // Detect and set up closure struct support
         if (_closureFieldTypes.Count > 0)
@@ -423,14 +435,17 @@ partial class Transpiler : IDisposable
         var mainCompactInts = GetCompactIntLocalsForMethod(instructions, reflectionCache, "main");
         var methodCompactInts = UserMethods.ToDictionary(pair => pair.Key,
             pair => GetCompactIntLocalsForMethod(pair.Value, reflectionCache, pair.Key));
-        instructions = MaterializeSharedMemoryAddresses(instructions, reflectionCache, "main", mainCompactInts);
+        instructions = MaterializeSharedMemoryAddresses(instructions, reflectionCache, "main", mainCompactInts,
+            FinallyRegions("main"));
         foreach (string methodName in UserMethods.Keys.ToArray())
             UserMethods[methodName] = MaterializeSharedMemoryAddresses(UserMethods[methodName], reflectionCache,
-                methodName, methodCompactInts[methodName]);
+                methodName, methodCompactInts[methodName], FinallyRegions(methodName));
 
-        instructions = PreserveExpressionValues(instructions, reflectionCache, "main", mainCompactInts);
+        instructions = PreserveExpressionValues(instructions, reflectionCache, "main", mainCompactInts,
+            FinallyRegions("main"));
         foreach (var name in UserMethods.Keys.ToArray())
-            UserMethods[name] = PreserveExpressionValues(UserMethods[name], reflectionCache, name, methodCompactInts[name]);
+            UserMethods[name] = PreserveExpressionValues(UserMethods[name], reflectionCache, name,
+                methodCompactInts[name], FinallyRegions(name));
 
         ArrayStorageAnalysis ArrayAliasesFor(ILInstruction[] body, string name)
         {
@@ -438,17 +453,19 @@ partial class Transpiler : IDisposable
                 .ToDictionary(pair => pair.Value, pair => arrayParameters[pair.Key]);
             if (name != "main")
                 parameters.Add(body, arrayParameters[name]);
+            TryFinallyRegion[]? FinallyRegionsForAliasBody(ILInstruction[] analyzedBody) =>
+                ReferenceEquals(analyzedBody, body) ? FinallyRegions(name) : FinallyRegionsForBody(analyzedBody);
             return new ArrayStorageAnalysis(parameters.Keys.Prepend(name == "main" ? body : instructions),
-                reflectionCache, parameters);
+                reflectionCache, parameters, FinallyRegionsForAliasBody);
         }
         instructions = MaterializeConditionalValues(instructions, reflectionCache, "main", mainCompactInts,
-            body => ArrayAliasesFor(body, "main"));
+            body => ArrayAliasesFor(body, "main"), FinallyRegions("main"));
         foreach (var name in UserMethods.Keys.ToArray())
             UserMethods[name] = MaterializeConditionalValues(UserMethods[name], reflectionCache, name, methodCompactInts[name],
-                body => ArrayAliasesFor(body, name));
+                body => ArrayAliasesFor(body, name), FinallyRegions(name));
 
         var arrayStorage = new ArrayStorageAnalysis(UserMethods.Values.Prepend(instructions), reflectionCache,
-            UserMethods.ToDictionary(pair => pair.Value, pair => arrayParameters[pair.Key]));
+            UserMethods.ToDictionary(pair => pair.Value, pair => arrayParameters[pair.Key]), FinallyRegionsForBody);
         ILInstruction[] RewriteArrays(ILInstruction[] body, string name)
         {
             return ArrayOperandLowering.Rewrite(body, reflectionCache, arrayParameters,
@@ -462,18 +479,20 @@ partial class Transpiler : IDisposable
                     var references = new HashSet<int>(selected.Where(p => types[p] is null &&
                         arrayStorage.GetStorage(body, p) is ArrayStorage.Ram or ArrayStorage.Rom or ArrayStorage.Parameter));
                     return RewriteTypedExpressionValues(body, analysis, selected, types, name, references);
-                }, (analysis, read) => CanUseDisplacedByteRead(body, analysis, read, name, arrayStorage));
+                }, (analysis, read) => CanUseDisplacedByteRead(body, analysis, read, name, arrayStorage),
+                FinallyRegions(name));
         }
         instructions = RewriteArrays(instructions, "main");
         foreach (var name in UserMethods.Keys.ToArray())
             UserMethods[name] = RewriteArrays(UserMethods[name], name);
 
         arrayStorage = new ArrayStorageAnalysis(UserMethods.Values.Prepend(instructions), reflectionCache,
-            UserMethods.ToDictionary(pair => pair.Value, pair => arrayParameters[pair.Key]));
+            UserMethods.ToDictionary(pair => pair.Value, pair => arrayParameters[pair.Key]), FinallyRegionsForBody);
         var (staticArrayAliases, fixedArrayAllocations, provenStaticArrayStores) = PreAllocateArrayAliases(
             UserMethods.Values.Prepend(instructions), reflectionCache, ref staticFieldBytes, staticArrayFields,
-            UserMethods.ToDictionary(pair => pair.Value, pair => arrayParameters[pair.Key]));
-        ValidateStaticArrayInitialization(instructions, UserMethods, reflectionCache, staticArrayAliases.Keys, provenStaticArrayStores);
+            UserMethods.ToDictionary(pair => pair.Value, pair => arrayParameters[pair.Key]), FinallyRegionsForBody);
+        ValidateStaticArrayInitialization(instructions, UserMethods, reflectionCache, staticArrayAliases.Keys,
+            provenStaticArrayStores, FinallyRegionsForBody);
 
         var byteParameterCalls = NumericTypes.Where(kvp =>
         {

@@ -5,10 +5,12 @@ namespace dotnes;
 partial class Transpiler
 {
     ILInstruction[] PreserveExpressionValues(ILInstruction[] instructions, ReflectionCache reflection, string method,
-        IReadOnlyDictionary<int, PrimitiveTypeCode>? compactInts = null)
+        IReadOnlyDictionary<int, PrimitiveTypeCode>? compactInts = null,
+        TryFinallyRegion[]? finallyRegions = null)
     {
-        instructions = MaterializeConditionalValues(instructions, reflection, method, compactInts);
-        var analysis = new ILValueAnalysis(instructions, reflection);
+        instructions = MaterializeConditionalValues(instructions, reflection, method, compactInts,
+            finallyRegions: finallyRegions);
+        var analysis = new ILValueAnalysis(instructions, reflection, finallyRegions);
         var stableAddresses = GetStableClosureArguments(instructions, method);
         var types = GetExpressionValueTypes(instructions, analysis, reflection, method, compactInts);
         var scalar = types.Select((type, i) => type is not null && type != PrimitiveTypeCode.Void && !analysis.Escapes[i]).ToArray();

@@ -7,13 +7,14 @@ partial class Transpiler
 {
     ILInstruction[] MaterializeSharedMemoryAddresses(ILInstruction[] instructions,
         ReflectionCache reflection, string methodName,
-        IReadOnlyDictionary<int, PrimitiveTypeCode>? compactInts = null)
+        IReadOnlyDictionary<int, PrimitiveTypeCode>? compactInts = null,
+        TryFinallyRegion[]? finallyRegions = null)
     {
         if (!instructions.Any(i => i.OpCode == ILOpCode.Call
             && i.String is nameof(NESLib.peek) or nameof(NESLib.poke)))
             return instructions;
 
-        var analysis = new ILValueAnalysis(instructions, reflection);
+        var analysis = new ILValueAnalysis(instructions, reflection, finallyRegions);
         var selected = new HashSet<int>();
         var addresses = new HashSet<int>();
         for (int i = 0; i < instructions.Length; i++)

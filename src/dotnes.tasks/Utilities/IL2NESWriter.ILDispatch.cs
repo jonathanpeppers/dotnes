@@ -135,11 +135,13 @@ partial class IL2NESWriter
                 var remaining = _numericValues?.Outputs[Index];
                 bool poppedWord = _ushortInAX || HasFoldedNametableAddressInAX(poppedProducer);
                 int wordProducer = poppedWord ? poppedProducer : -1;
-                // conv.u1 changes the IL producer but does not touch A or X.
-                if (_dupPreservedUshortHi && poppedProducer >= 0 && poppedProducer == Index - 1
-                    && Instructions![poppedProducer].OpCode == ILOpCode.Conv_u1
+                // Byte conversions and NOPs change the IL producer but leave A:X intact.
+                if (_dupPreservedUshortHi && poppedProducer >= 0
+                    && Instructions![poppedProducer].OpCode is ILOpCode.Conv_u1 or ILOpCode.Conv_i1
                     && _numericValues!.Inputs[poppedProducer] is { Length: 1 } conversion
-                    && !_numericValues.Predecessors[Index].Any(p => p != poppedProducer))
+                    && Enumerable.Range(poppedProducer, Index - poppedProducer + 1)
+                        .All(i => (i == poppedProducer || i == Index || Instructions[i].OpCode == ILOpCode.Nop)
+                            && !_numericValues.Predecessors[i].Any(p => p != i - 1)))
                     wordProducer = conversion[0];
                 if (wordProducer >= 0 && remaining is { Length: > 0 }
                     && remaining[remaining.Length - 1] == wordProducer)
@@ -1013,7 +1015,7 @@ partial class IL2NESWriter
                     int? xorLiteral = null;
                     if (Instructions != null)
                     {
-                        _byteCallValues ??= new ILValueAnalysis(Instructions, _reflectionCache);
+                        _byteCallValues ??= new ILValueAnalysis(Instructions, _reflectionCache, TryFinallyRegions);
                         var inputs = _byteCallValues.Inputs[Index];
                         foreach (int producer in inputs)
                             if (producer >= 0 && Instructions[producer].GetLdcValue() is int literal)
@@ -3274,7 +3276,7 @@ partial class IL2NESWriter
                                 {
                                     EmitVramAddressFromLocal(addressLocal, isVertical ? NT_UPD_VERT : (byte)0);
                                 }
-                                else
+                                else if (!EmitVramAddressFromAdjacentLoad(isVertical ? NT_UPD_VERT : (byte)0))
                                 {
                                     // Compile-time NTADR
                                     byte addrHi = (byte)(addr >> 8);
@@ -3327,7 +3329,7 @@ partial class IL2NESWriter
                                     {
                                         EmitVramAddressFromLocal(addressLocal, NT_UPD_HORZ);
                                     }
-                                    else
+                                    else if (!EmitVramAddressFromAdjacentLoad(NT_UPD_HORZ))
                                     {
                                         RemoveFoldedNametableLoad();
                                         Emit(Opcode.LDA, AddressMode.Immediate, (byte)((addr >> 8) | NT_UPD_HORZ));

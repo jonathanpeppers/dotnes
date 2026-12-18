@@ -36,7 +36,7 @@ partial class IL2NESWriter
             if (!Instructions.Any(i => i.OpCode == ILOpCode.Call
                 && i.String is nameof(NESLib.peek) or nameof(NESLib.poke)))
                 return;
-            var analysis = new ILValueAnalysis(Instructions, _reflectionCache);
+            var analysis = new ILValueAnalysis(Instructions, _reflectionCache, TryFinallyRegions);
             _memoryBranchTargets.UnionWith(Instructions.SelectMany(ILValueAnalysis.GetBranchTargets));
             for (int call = 0; call < Instructions.Length; call++)
             {

@@ -250,7 +250,7 @@ partial class IL2NESWriter
             return false;
         if (field is not null)
         {
-            _byteCallValues ??= new ILValueAnalysis(Instructions, _reflectionCache);
+            _byteCallValues ??= new ILValueAnalysis(Instructions, _reflectionCache, TryFinallyRegions);
             var inputs = _byteCallValues.Inputs[Index];
             if (inputs.Length == 1 && inputs[0] < 0 && StaticArrayAliases.ContainsKey(field) &&
                 !ProvenStaticArrayStores.Contains(instruction.Offset))

@@ -428,6 +428,107 @@ public class LocalsTests : ExecutionTests
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 
+    [Theory]
+    [InlineData("vrambuf_put", 0, 0x60, 0x41)]
+    [InlineData("vrambuf_put", 1, 0x64, 0x62)]
+    [InlineData("vrambuf_put_vert", 0, 0xE0, 0x41)]
+    [InlineData("vrambuf_put_vert", 1, 0xE4, 0x62)]
+    public void ByteArrayVramBufferLoadsRuntimeStaticWordFieldAddress(string put, byte branch, byte high, byte low)
+    {
+        var cpu = ExecuteProgram($$"""
+            byte[] buf = new byte[1];
+            buf[0] = (byte)'B';
+            State.address = 0x2041;
+            if (peek(0x6000) != 0)
+                State.address = 0x2462;
+            {{put}}(State.address, buf, 1);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            static class State { public static ushort address; }
+            """, cpu => cpu.Memory[0x6000] = branch);
+
+        Assert.Equal(new byte[] { high, low, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Theory]
+    [InlineData("vrambuf_put", 0, 0x60, 0x41)]
+    [InlineData("vrambuf_put", 1, 0x64, 0x62)]
+    [InlineData("vrambuf_put_vert", 0, 0xE0, 0x41)]
+    [InlineData("vrambuf_put_vert", 1, 0xE4, 0x62)]
+    public void ByteArrayVramBufferLoadsRuntimeCapturedWordFieldAddress(string put, byte branch, byte high, byte low)
+    {
+        var cpu = ExecuteProgram($$"""
+            ushort address = 0x2041;
+            if (peek(0x6000) != 0)
+                address = 0x2462;
+            Put();
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            void Put()
+            {
+                byte[] buf = new byte[1];
+                buf[0] = (byte)'B';
+                {{put}}(address, buf, 1);
+            }
+            """, cpu => cpu.Memory[0x6000] = branch);
+
+        Assert.Equal(new byte[] { high, low, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Theory]
+    [InlineData("vrambuf_put", 0, 0x60, 0x41)]
+    [InlineData("vrambuf_put", 1, 0x64, 0x62)]
+    [InlineData("vrambuf_put_vert", 0, 0xE0, 0x41)]
+    [InlineData("vrambuf_put_vert", 1, 0xE4, 0x62)]
+    public void ByteArrayVramBufferLoadsRuntimeAddressThroughWordCast(string put, byte branch, byte high, byte low)
+    {
+        var cpu = ExecuteProgram($$"""
+            byte[] buf = new byte[1];
+            buf[0] = (byte)'B';
+            short address;
+            if (peek(0x6000) == 0)
+                address = 0x2041;
+            else
+                address = 0x2462;
+            {{put}}((ushort)address, buf, 1);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu => cpu.Memory[0x6000] = branch);
+
+        Assert.Equal(new byte[] { high, low, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Fact]
+    public void WordStaticFieldAssignmentPreservesHighByteStore()
+    {
+        var ppuWrites = new List<byte>();
+        var cpu = ExecuteProgram("""
+            byte[] buf = new byte[1];
+            buf[0] = (byte)'B';
+            vrambuf_put(State.address = 0x2041, buf, 1);
+            vram_adr(State.address);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            static class State { public static ushort address; }
+            """, cpu => cpu.WriteBus = (address, value) =>
+            {
+                if (address == NESConstants.PPU_ADDR)
+                    ppuWrites.Add(value);
+                cpu.Memory[address] = value;
+            });
+
+        Assert.Equal(new byte[] { 0x20, 0x41 }, ppuWrites);
+        Assert.Equal(new byte[] { 0x60, 0x41, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
     [Fact]
     public void ByteMaxValue()
     {
