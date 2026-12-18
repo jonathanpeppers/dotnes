@@ -37,7 +37,7 @@ partial class IL2NESWriter
         }
         if (Instructions != null)
         {
-            _numericValues = new ILValueAnalysis(Instructions, _reflectionCache);
+            _numericValues = new ILValueAnalysis(Instructions, _reflectionCache, TryFinallyRegions);
             if (_numericTypes != null)
                 _compactIntLocals = new NumericRangeAnalysis(Instructions, _numericTypes, methods, _reflectionCache,
                     fields, closureFields)
@@ -330,7 +330,8 @@ partial class IL2NESWriter
         }
     }
 
-    // Setting the word flag in the NTADR emitter changes the instruction sequence
+    // Detect a folded NTADR result still in A:X through straight-line dup/nop.
+    // Setting the word flag in the emitter would change the instruction sequence
     // that the string VRAM buffer call expects.
     bool HasFoldedNametableAddressInAX(int producerIndex)
     {
@@ -359,23 +360,54 @@ partial class IL2NESWriter
             RemoveLastInstructions(2);
     }
 
-    ushort? GetStringVramAddressLocal()
+    ushort? GetVramAddressLocal()
     {
-        if (Instructions == null || _numericValues?.Inputs[Index] is not { Length: 2 } inputs || inputs[0] < 0)
+        if (Instructions == null || _numericValues?.Inputs[Index] is not { Length: 2 or 3 } inputs || inputs[0] < 0)
             return null;
 
-        int producer = inputs[0], text = inputs[1];
+        int producer = inputs[0], data = inputs[1];
         int? localIndex = Instructions[producer].GetLdlocIndex();
-        // An assignment expression keeps the original producer on the stack, not a local load.
-        for (int i = producer + 1; i < text; i++)
+        // Only use a store if it runs on every path from the producer to the data argument.
+        int? assignedLocal = null;
+        for (int i = producer + 1; i <= data; i++)
         {
+            if (_numericValues.Predecessors[i].Any(p => p != i - 1))
+            {
+                assignedLocal = null;
+                break;
+            }
+            if (i == data)
+                break;
             if (Instructions[i].GetStlocIndex() is int storedLocal
                 && _numericValues.Inputs[i] is { Length: 1 } store && store[0] == producer)
-                localIndex = storedLocal;
+                assignedLocal = storedLocal;
+            else if (Instructions[i].OpCode is not (ILOpCode.Dup or ILOpCode.Nop))
+            {
+                assignedLocal = null;
+                break;
+            }
         }
 
+        localIndex = assignedLocal ?? localIndex;
         return localIndex.HasValue && Locals.TryGetValue(localIndex.Value, out var address)
             && address.IsWord && address.Address is int location ? (ushort)location : null;
+    }
+
+    void EmitVramAddressFromLocal(ushort address, byte flag)
+    {
+        var block = CurrentBlock!;
+        if (block.Count >= 2
+            && block[block.Count - 2] is { Opcode: Opcode.LDA, Operand: AbsoluteOperand lo }
+            && lo.Address == address
+            && block[block.Count - 1] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand hi }
+            && hi.Address == address + 1)
+            RemoveLastInstructions(2);
+        Emit(Opcode.LDA, AddressMode.Absolute, (ushort)(address + 1));
+        if (flag != 0)
+            Emit(Opcode.ORA, AddressMode.Immediate, flag);
+        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
+        Emit(Opcode.LDA, AddressMode.Absolute, address);
+        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
     }
 
     void WriteNumericConversion(ILOpCode code)

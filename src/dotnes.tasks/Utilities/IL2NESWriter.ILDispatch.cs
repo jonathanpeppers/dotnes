@@ -134,11 +134,18 @@ partial class IL2NESWriter
                 int poppedProducer = _numericValues?.Inputs[Index] is { Length: 1 } popInputs ? popInputs[0] : -1;
                 var remaining = _numericValues?.Outputs[Index];
                 bool poppedWord = _ushortInAX || HasFoldedNametableAddressInAX(poppedProducer);
-                if (poppedWord && poppedProducer >= 0 && remaining is { Length: > 0 }
-                    && remaining[remaining.Length - 1] == poppedProducer)
+                int wordProducer = poppedWord ? poppedProducer : -1;
+                // conv.u1 changes the IL producer but does not touch A or X.
+                if (_dupPreservedUshortHi && poppedProducer >= 0 && poppedProducer == Index - 1
+                    && Instructions![poppedProducer].OpCode == ILOpCode.Conv_u1
+                    && _numericValues!.Inputs[poppedProducer] is { Length: 1 } conversion
+                    && !_numericValues.Predecessors[Index].Any(p => p != poppedProducer))
+                    wordProducer = conversion[0];
+                if (wordProducer >= 0 && remaining is { Length: > 0 }
+                    && remaining[remaining.Length - 1] == wordProducer)
                 {
                     _ushortInAX = true;
-                    _dupPreservedUshortHi &= Array.IndexOf(remaining, poppedProducer) != remaining.Length - 1;
+                    _dupPreservedUshortHi &= Array.IndexOf(remaining, wordProducer) != remaining.Length - 1;
                 }
                 else
                 {
@@ -2773,10 +2780,9 @@ partial class IL2NESWriter
                                 int period = Stack.Pop();
                                 int channel = Stack.Pop();
 
+                                RemoveToneArgumentSetup();
                                 if (channel is not (0 or 1))
                                     throw new TranspileException($"apu_play_tone channel must be 0 (Pulse1) or 1 (Pulse2), got {channel}.", MethodName);
-
-                                RemoveToneArgumentSetup();
 
                                 ushort baseAddr = (ushort)(NESLib.APU_PULSE1_CTRL + channel * 4);
 
@@ -3264,20 +3270,9 @@ partial class IL2NESWriter
                                         Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
                                     }
                                 }
-                                else if (block.Count >= 2
-                                    && block[block.Count - 1] is { Opcode: Opcode.LDX, Mode: AddressMode.Absolute } ldxInstr
-                                    && block[block.Count - 2] is { Opcode: Opcode.LDA, Mode: AddressMode.Absolute } ldaInstr)
+                                else if (GetVramAddressLocal() is ushort addressLocal)
                                 {
-                                    // Address loaded from a ushort local (LDA $lo, LDX $hi)
-                                    ushort loAddr = ((AbsoluteOperand)ldaInstr.Operand!).Address;
-                                    ushort hiAddr = ((AbsoluteOperand)ldxInstr.Operand!).Address;
-                                    RemoveLastInstructions(2);
-                                    Emit(Opcode.LDA, AddressMode.Absolute, hiAddr);
-                                    if (isVertical)
-                                        Emit(Opcode.ORA, AddressMode.Immediate, NT_UPD_VERT);
-                                    Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
-                                    Emit(Opcode.LDA, AddressMode.Absolute, loAddr);
-                                    Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
+                                    EmitVramAddressFromLocal(addressLocal, isVertical ? NT_UPD_VERT : (byte)0);
                                 }
                                 else
                                 {
@@ -3328,19 +3323,9 @@ partial class IL2NESWriter
                                 else
                                 {
                                     RemoveLastInstructions(5); // Ldstr pointer and length
-                                    if (GetStringVramAddressLocal() is ushort addressLocal)
+                                    if (GetVramAddressLocal() is ushort addressLocal)
                                     {
-                                        if (block.Count >= 2
-                                            && block[block.Count - 2] is { Opcode: Opcode.LDA, Operand: AbsoluteOperand lo }
-                                            && lo.Address == addressLocal
-                                            && block[block.Count - 1] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand hi }
-                                            && hi.Address == addressLocal + 1)
-                                            RemoveLastInstructions(2);
-                                        Emit(Opcode.LDA, AddressMode.Absolute, (ushort)(addressLocal + 1));
-                                        Emit(Opcode.ORA, AddressMode.Immediate, NT_UPD_HORZ);
-                                        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
-                                        Emit(Opcode.LDA, AddressMode.Absolute, addressLocal);
-                                        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
+                                        EmitVramAddressFromLocal(addressLocal, NT_UPD_HORZ);
                                     }
                                     else
                                     {

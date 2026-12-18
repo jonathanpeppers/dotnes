@@ -389,6 +389,45 @@ public class LocalsTests : ExecutionTests
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 
+    [Theory]
+    [InlineData("vrambuf_put", "address", 0x60, 0x41)]
+    [InlineData("vrambuf_put_vert", "address", 0xE0, 0x41)]
+    [InlineData("vrambuf_put", "NTADR_B(1, row)", 0x64, 0x61)]
+    [InlineData("vrambuf_put_vert", "NTADR_B(1, row)", 0xE4, 0x61)]
+    public void ByteArrayVramBufferUsesRuntimeAssignedAddress(string put, string argument, byte high, byte low)
+    {
+        var writes = new List<byte>();
+        var cpu = ExecuteProgram($$"""
+            byte[] buf = new byte[1];
+            buf[0] = (byte)'B';
+            ushort address = NTADR_A(1, 2);
+            if (peek(0x6000) != 0)
+                address = NTADR_B(2, 3);
+            byte row = peek(0x6001);
+            ushort copy;
+            {{put}}(copy = {{argument}}, buf, 1);
+            if (peek(0x6002) != 0)
+                copy = 0;
+            vram_adr(copy);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu =>
+            {
+                cpu.Memory[0x6001] = 3;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        Assert.Equal(new byte[] { high, low, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(new byte[] { (byte)(high & 0x3F), low }, writes);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
     [Fact]
     public void ByteMaxValue()
     {

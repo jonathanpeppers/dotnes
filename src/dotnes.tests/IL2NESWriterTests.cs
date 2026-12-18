@@ -115,6 +115,41 @@ public class IL2NESWriterTests
     }
 
     [Fact]
+    public void PopTruncatedDuplicateKeepsHighByteForShift()
+    {
+        using var writer = GetWriter();
+        writer.Variables.WordLocals.Add(0);
+        writer.Instructions =
+        [
+            new(ILOpCode.Ldc_i4, Integer: 0x2041, Offset: 0),
+            new(ILOpCode.Stloc_0, Offset: 5),
+            new(ILOpCode.Ldloc_0, Offset: 6),
+            new(ILOpCode.Dup, Offset: 7),
+            new(ILOpCode.Conv_u1, Offset: 8),
+            new(ILOpCode.Pop, Offset: 9),
+            new(ILOpCode.Ldc_i4_8, Offset: 10),
+            new(ILOpCode.Shr_un, Offset: 11),
+        ];
+        writer.ConfigureNumericTypes(new Dictionary<string, MethodNumericTypes>
+        {
+            ["main"] = new([], [PrimitiveTypeCode.UInt16], PrimitiveTypeCode.Void),
+        });
+
+        for (int i = 0; i < writer.Instructions.Length; i++)
+        {
+            var instruction = writer.Instructions[i];
+            writer.Index = i;
+            writer.RecordBlockCount(instruction.Offset);
+            if (instruction.Integer is int value)
+                writer.Write(instruction, value);
+            else
+                writer.Write(instruction);
+        }
+
+        Assert.Equal(Opcode.TXA, writer.CurrentBlock![writer.CurrentBlock.Count - 1].Opcode);
+    }
+
+    [Fact]
     public void PopLastWordBeforeByteCallDoesNotPushDiscardedValue()
     {
         using var writer = GetWriter();
