@@ -330,6 +330,12 @@ partial class IL2NESWriter
         }
     }
 
+    // The constant NTADR path loads A:X without setting the normal word flag.
+    bool HasFoldedNametableAddressInAX(int producerIndex) =>
+        producerIndex >= 0 && producerIndex == Index - 1 && !_ntadrRuntimeResult && Instructions != null
+        && Instructions[producerIndex] is { OpCode: ILOpCode.Call, String: nameof(NES.NESLib.NTADR_A)
+            or nameof(NES.NESLib.NTADR_B) or nameof(NES.NESLib.NTADR_C) or nameof(NES.NESLib.NTADR_D) };
+
     void WriteNumericConversion(ILOpCode code)
     {
         int value = Stack.Count > 0 ? Stack.Pop() : 0;
@@ -346,13 +352,10 @@ partial class IL2NESWriter
                 {
                     int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 1
                         ? _numericValues.Inputs[Index][0] : -1;
-                    // A compile-time NTADR_* fold already loaded the full address into A:X.
-                    bool constantNtadr = producer >= 0 && producer == Index - 1 && !_ntadrRuntimeResult
-                        && Instructions![producer] is { OpCode: ILOpCode.Call, String: nameof(NES.NESLib.NTADR_A)
-                            or nameof(NES.NESLib.NTADR_B) or nameof(NES.NESLib.NTADR_C) or nameof(NES.NESLib.NTADR_D) };
+                    bool addressAlreadyInAX = HasFoldedNametableAddressInAX(producer);
                     if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant)
                         Emit(Opcode.LDX, AddressMode.Immediate, (byte)(constant >> 8));
-                    else if (!constantNtadr)
+                    else if (!addressAlreadyInAX)
                         EmitNumericExtension(SignedNumericType(NumericType(producer)));
                     _ushortInAX = true;
                 }
