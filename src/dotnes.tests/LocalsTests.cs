@@ -390,6 +390,44 @@ public class LocalsTests : ExecutionTests
     }
 
     [Theory]
+    [InlineData("static", 0, 0x60, 0x41)]
+    [InlineData("static", 1, 0x64, 0x62)]
+    [InlineData("captured", 0, 0x60, 0x41)]
+    [InlineData("captured", 1, 0x64, 0x62)]
+    [InlineData("cast", 0, 0x60, 0x41)]
+    [InlineData("cast", 1, 0x64, 0x62)]
+    public void StringVramBufferUsesRuntimeWordFieldsAndCasts(string kind, byte branch, byte expectedHigh, byte expectedLow)
+    {
+        var (setup, call, declaration) = kind switch
+        {
+            "static" => (
+                "State.address = 0x2041; if (peek(0x6000) != 0) State.address = 0x2462;",
+                "vrambuf_put(State.address, \"B\");",
+                "static class State { public static ushort address; }"),
+            "captured" => (
+                "ushort address = 0x2041; if (peek(0x6000) != 0) address = 0x2462;",
+                "Put();",
+                "void Put() { vrambuf_put(address, \"B\"); }"),
+            "cast" => (
+                "short address; if (peek(0x6000) == 0) address = 0x2041; else address = 0x2462;",
+                "vrambuf_put((ushort)address, \"B\");",
+                ""),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+        var cpu = ExecuteProgram($$"""
+            {{setup}}
+            {{call}}
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            {{declaration}}
+            """, cpu => cpu.Memory[0x6000] = branch);
+
+        Assert.Equal(new byte[] { expectedHigh, expectedLow, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Theory]
     [InlineData("vrambuf_put", "address", 0x60, 0x41)]
     [InlineData("vrambuf_put_vert", "address", 0xE0, 0x41)]
     [InlineData("vrambuf_put", "NTADR_B(1, row)", 0x64, 0x61)]
@@ -526,6 +564,42 @@ public class LocalsTests : ExecutionTests
 
         Assert.Equal(new byte[] { 0x20, 0x41 }, ppuWrites);
         Assert.Equal(new byte[] { 0x60, 0x41, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Theory]
+    [InlineData("vrambuf_put", 0, 0x60, 0x41)]
+    [InlineData("vrambuf_put", 1, 0x64, 0x62)]
+    [InlineData("vrambuf_put_vert", 0, 0xE0, 0x41)]
+    [InlineData("vrambuf_put_vert", 1, 0xE4, 0x62)]
+    public void VramBufferUsesRuntimeValueFromWordFieldAssignment(string put, byte branch, byte expectedHigh, byte expectedLow)
+    {
+        var ppuWrites = new List<byte>();
+        var cpu = ExecuteProgram($$"""
+            byte[] buf = new byte[1];
+            buf[0] = (byte)'B';
+            State.source = 0x2041;
+            if (peek(0x6000) != 0)
+                State.source = 0x2462;
+            {{put}}(State.dest = State.source, buf, 1);
+            vram_adr(State.dest);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            static class State { public static ushort source; public static ushort dest; }
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = branch;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        ppuWrites.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        Assert.Equal(new byte[] { expectedHigh, expectedLow, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(new byte[] { (byte)(expectedHigh & 0x3F), expectedLow }, ppuWrites);
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 

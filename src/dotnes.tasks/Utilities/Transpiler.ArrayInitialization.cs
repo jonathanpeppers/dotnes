@@ -34,7 +34,7 @@ partial class Transpiler
                 changed = false;
                 for (int i = 0; i < il.Length; i++)
                 {
-                    var predecessors = analysis.Predecessors[i];
+                    var predecessors = analysis.StatePredecessors[i];
                     var state = new HashSet<string>();
                     if (i > 0 && predecessors.Count > 0)
                     {
@@ -71,7 +71,7 @@ partial class Transpiler
                 var before = incoming[pair.Key] = Analyze(pair.Key);
                 var returns = Enumerable.Range(0, pair.Value.Length).Where(i =>
                     pair.Value[i].OpCode == ILOpCode.Ret &&
-                    (i == 0 || analyses[pair.Key].Predecessors[i].Count > 0)).ToArray();
+                    (i == 0 || analyses[pair.Key].StatePredecessors[i].Count > 0)).ToArray();
                 var effects = returns.Length == 0 ? new HashSet<string>() : new HashSet<string>(before[returns[0]]);
                 foreach (int ret in returns.Skip(1))
                     effects.IntersectWith(before[ret]);
@@ -91,7 +91,7 @@ partial class Transpiler
                 var il = pair.Value;
                 for (int i = 0; i < il.Length; i++)
                 {
-                    if (i > 0 && analyses[pair.Key].Predecessors[i].Count == 0)
+                    if (i > 0 && analyses[pair.Key].StatePredecessors[i].Count == 0)
                         continue;
                     var before = incoming[pair.Key][i];
                     if (il[i].OpCode == ILOpCode.Ldsfld && il[i].String is string field &&

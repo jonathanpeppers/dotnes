@@ -107,7 +107,7 @@ sealed class ArrayStorageAnalysis
             // Stop each predecessor path at its reaching assignment; future or
             // overwritten bindings must not change the identity at this load.
             var analysis = methods[il];
-            var pending = new Stack<int>(analysis.Predecessors[p]);
+            var pending = new Stack<int>(analysis.StatePredecessors[p]);
             var seen = new HashSet<int>();
             ArrayStorage found = 0;
             while (pending.Count > 0)
@@ -118,7 +118,7 @@ sealed class ArrayStorageAnalysis
                 if (il[i].GetStlocIndex() == local)
                     found |= Input(il, i, 0);
                 else
-                    foreach (int predecessor in analysis.Predecessors[i])
+                    foreach (int predecessor in analysis.StatePredecessors[i])
                         pending.Push(predecessor);
             }
             return found;

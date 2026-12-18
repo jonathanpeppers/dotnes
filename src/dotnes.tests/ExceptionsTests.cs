@@ -121,4 +121,123 @@ public class ExceptionsTests : ExecutionTests
         Assert.Equal(0x2A, cpu.Memory[0x6001]);
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
+
+    [Fact]
+    public void FinallyCanPassPreTryArrayToHelper()
+    {
+        var cpu = ExecuteProgram("""
+            byte[] data = new byte[8];
+            data[3] = 42;
+            try
+            {
+                poke(0x6000, 17);
+            }
+            finally
+            {
+                Read(data);
+            }
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            static void Read(byte[] data) { poke(0x6001, data[3]); }
+            """);
+
+        Assert.Equal(new byte[] { 17, 42 }, cpu.Memory[0x6000..0x6002]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Fact]
+    public void FinallyArrayBindingIsAvailableAfterContinuation()
+    {
+        var cpu = ExecuteProgram("""
+            byte[] data;
+            try
+            {
+                poke(0x6000, 17);
+            }
+            finally
+            {
+                data = new byte[8];
+                data[3] = 42;
+            }
+            poke(0x6001, data[3]);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(new byte[] { 17, 42 }, cpu.Memory[0x6000..0x6002]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Fact]
+    public void FinallyNumericRangeAnalysisIncludesHandlerStores()
+    {
+        var cpu = ExecuteProgram("""
+            try
+            {
+                poke(0x6000, 17);
+            }
+            finally
+            {
+                int value = peek(0x6002);
+                poke(0x6001, (byte)value);
+            }
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu => cpu.Memory[0x6002] = 42);
+
+        Assert.Equal(new byte[] { 17, 42 }, cpu.Memory[0x6000..0x6002]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Fact]
+    public void FinallyNumericRangeAnalysisRejectsWideHandlerArithmetic()
+    {
+        var exception = Assert.Throws<TranspileException>(() => GetProgramBytes("""
+            try
+            {
+                poke(0x6000, 17);
+            }
+            finally
+            {
+                int value = peek(0x6002);
+                int product = value * 300;
+                poke(0x6001, (byte)product);
+            }
+            while (true) ;
+            """));
+
+        Assert.Contains("cannot be proven to fit", exception.Message);
+    }
+
+    [Fact]
+    public void NestedFinallyExitIsDiagnosed()
+    {
+        var exception = Assert.Throws<TranspileException>(() => GetProgramBytes("""
+            byte value = 0;
+            while (value < 1)
+            {
+                try
+                {
+                    try
+                    {
+                        break;
+                    }
+                    finally
+                    {
+                        poke(0x6000, 1);
+                    }
+                }
+                finally
+                {
+                    poke(0x6001, 2);
+                }
+            }
+            while (true) ;
+            """));
+
+        Assert.Contains("exits nested try/finally regions", exception.Message);
+    }
 }

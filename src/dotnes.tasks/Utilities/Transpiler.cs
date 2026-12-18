@@ -432,9 +432,11 @@ partial class Transpiler : IDisposable
         }
 
         // Prove original source ranges before either memory or expression spilling adds conversions.
-        var mainCompactInts = GetCompactIntLocalsForMethod(instructions, reflectionCache, "main");
+        var mainCompactInts = GetCompactIntLocalsForMethod(instructions, reflectionCache, "main",
+            finallyRegions: FinallyRegions("main"));
         var methodCompactInts = UserMethods.ToDictionary(pair => pair.Key,
-            pair => GetCompactIntLocalsForMethod(pair.Value, reflectionCache, pair.Key));
+            pair => GetCompactIntLocalsForMethod(pair.Value, reflectionCache, pair.Key,
+                finallyRegions: FinallyRegions(pair.Key)));
         instructions = MaterializeSharedMemoryAddresses(instructions, reflectionCache, "main", mainCompactInts,
             FinallyRegions("main"));
         foreach (string methodName in UserMethods.Keys.ToArray())
@@ -523,7 +525,7 @@ partial class Transpiler : IDisposable
             ByteParameterCalls = byteParameterCalls,
             ByteParameterFrameEntries = FrameEntriesFor("main"),
             ExternMethodNames = externNames,
-            WordLocals = DetectWordLocals(instructions, reflectionCache),
+            WordLocals = DetectWordLocals(instructions, reflectionCache, finallyRegions: MainExceptionRegions),
             StructLayouts = structLayouts,
             BufferFieldSizes = _bufferFieldSizes,
             StaticFieldAddresses = staticFields,
@@ -629,7 +631,8 @@ partial class Transpiler : IDisposable
                 MethodParamCount = paramCount,
                 ParamIsArray = isArrayParam,
                 MethodName = methodName,
-                WordLocals = DetectWordLocals(methodIL, reflectionCache, methodName),
+                WordLocals = DetectWordLocals(methodIL, reflectionCache, methodName,
+                    UserMethodExceptionRegions.TryGetValue(methodName, out var methodRegions) ? methodRegions : null),
                 StructLayouts = structLayouts,
                 BufferFieldSizes = _bufferFieldSizes,
                 ByteArrayLabelStartIndex = writer.ByteArrays.Count,

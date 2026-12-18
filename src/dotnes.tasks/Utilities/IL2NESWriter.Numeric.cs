@@ -40,7 +40,7 @@ partial class IL2NESWriter
             _numericValues = new ILValueAnalysis(Instructions, _reflectionCache, TryFinallyRegions);
             if (_numericTypes != null)
                 _compactIntLocals = new NumericRangeAnalysis(Instructions, _numericTypes, methods, _reflectionCache,
-                    fields, closureFields)
+                    fields, closureFields, TryFinallyRegions)
                     .GetCompactIntLocals(MethodName ?? "main");
         }
     }
@@ -392,27 +392,45 @@ partial class IL2NESWriter
             && address.IsWord && address.Address is int location ? (ushort)location : null;
     }
 
-    bool EmitVramAddressFromAdjacentLoad(byte flag)
+    bool EmitVramAddressFromRuntimeWord(byte flag)
     {
         if (Instructions == null || _numericValues?.Inputs[Index] is not { Length: >= 2 } inputs
             || inputs[0] < 0 || !TryGetVramAddressLoadAddress(inputs[0], out ushort address))
             return false;
 
         var block = CurrentBlock!;
-        if (block.Count < 2
-            || block[block.Count - 2] is not { Opcode: Opcode.LDA, Operand: AbsoluteOperand low }
-            || block[block.Count - 1] is not { Opcode: Opcode.LDX, Operand: AbsoluteOperand high }
-            || low.Address != address || high.Address != address + 1)
-            return false;
+        if (block.Count >= 2
+            && block[block.Count - 2] is { Opcode: Opcode.LDA, Operand: AbsoluteOperand low }
+            && block[block.Count - 1] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand high }
+            && low.Address == address && high.Address == address + 1)
+        {
+            EmitVramAddressFromLocal(address, flag);
+            return true;
+        }
 
-        RemoveLastInstructions(2);
-        Emit(Opcode.LDA, AddressMode.Absolute, high.Address);
+        if (block.Count >= 4
+            && block[block.Count - 4] is { Opcode: Opcode.LDA, Operand: AbsoluteOperand storedLow }
+            && block[block.Count - 3] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand storedHigh }
+            && storedLow.Address == address && storedHigh.Address == address + 1
+            && block[block.Count - 2].Opcode == Opcode.STA
+            && block[block.Count - 1].Opcode == Opcode.STX)
+        {
+            EmitVramAddressFromRegisters(flag);
+            return true;
+        }
+
+        throw new TranspileException(
+            $"The runtime word address at IL_{Instructions[Index].Offset:X4} cannot be preserved for a VRAM buffer call. " +
+            "Store it in a ushort local before the call.", MethodName);
+    }
+
+    void EmitVramAddressFromRegisters(byte flag)
+    {
+        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
+        Emit(Opcode.TXA, AddressMode.Implied);
         if (flag != 0)
             Emit(Opcode.ORA, AddressMode.Immediate, flag);
         Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
-        Emit(Opcode.LDA, AddressMode.Absolute, low.Address);
-        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
-        return true;
     }
 
     bool TryGetVramAddressLoadAddress(int producer, out ushort address)
