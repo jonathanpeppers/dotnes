@@ -330,11 +330,34 @@ partial class IL2NESWriter
         }
     }
 
-    // The constant NTADR path loads A:X without setting the normal word flag.
-    bool HasFoldedNametableAddressInAX(int producerIndex) =>
-        producerIndex >= 0 && producerIndex == Index - 1 && !_ntadrRuntimeResult && Instructions != null
-        && Instructions[producerIndex] is { OpCode: ILOpCode.Call, String: nameof(NES.NESLib.NTADR_A)
-            or nameof(NES.NESLib.NTADR_B) or nameof(NES.NESLib.NTADR_C) or nameof(NES.NESLib.NTADR_D) };
+    // Setting the word flag in the NTADR emitter changes the instruction sequence
+    // that the string VRAM buffer call expects.
+    bool HasFoldedNametableAddressInAX(int producerIndex)
+    {
+        if (producerIndex < 0 || producerIndex >= Index || _ntadrRuntimeResult || Instructions == null
+            || Instructions[producerIndex] is not { OpCode: ILOpCode.Call, String: nameof(NES.NESLib.NTADR_A)
+                or nameof(NES.NESLib.NTADR_B) or nameof(NES.NESLib.NTADR_C) or nameof(NES.NESLib.NTADR_D) })
+            return false;
+
+        // A straight-line dup copies the producer on the IL stack without changing A:X.
+        for (int i = producerIndex + 1; i <= Index; i++)
+        {
+            if ((i < Index && Instructions[i].OpCode is not (ILOpCode.Dup or ILOpCode.Nop))
+                || (_numericValues != null && _numericValues.Predecessors[i].Any(p => p != i - 1)))
+                return false;
+        }
+        return true;
+    }
+
+    // Removes the tail of the folded NTADR load before a buffer call reloads the
+    // address. An assignment such as vrambuf_put(address = NTADR_A(1, 2), ...)
+    // ends with the word-local STA/STX, which still needs that load, so keep it.
+    void RemoveFoldedNametableLoad()
+    {
+        var block = CurrentBlock!;
+        if (block.Count == 0 || block[block.Count - 1] is not { Opcode: Opcode.STX, Mode: AddressMode.Absolute })
+            RemoveLastInstructions(2);
+    }
 
     void WriteNumericConversion(ILOpCode code)
     {
@@ -352,10 +375,9 @@ partial class IL2NESWriter
                 {
                     int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 1
                         ? _numericValues.Inputs[Index][0] : -1;
-                    bool addressAlreadyInAX = HasFoldedNametableAddressInAX(producer);
                     if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant)
                         Emit(Opcode.LDX, AddressMode.Immediate, (byte)(constant >> 8));
-                    else if (!addressAlreadyInAX)
+                    else if (!HasFoldedNametableAddressInAX(producer))
                         EmitNumericExtension(SignedNumericType(NumericType(producer)));
                     _ushortInAX = true;
                 }

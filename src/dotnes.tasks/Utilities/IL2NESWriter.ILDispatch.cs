@@ -132,6 +132,7 @@ partial class IL2NESWriter
                 if (Stack.Count > 0)
                     Stack.Pop();
                 _runtimeValueInA = false;
+                _ushortInAX = false;
                 _dupCascadeActive = false;
                 _dupPendingSave = false;
                 break;
@@ -1969,6 +1970,8 @@ partial class IL2NESWriter
                 EmitJSR("pushax");
                 UsedMethods?.Add("pushax");
                 Emit(Opcode.LDX, AddressMode.Immediate, 0x00);
+                // The string pointer replaced any word value in A:X.
+                _ushortInAX = false;
                 if (operand.Length > byte.MaxValue)
                 {
                     WriteLdc(checked((ushort)operand.Length));
@@ -3268,8 +3271,7 @@ partial class IL2NESWriter
                                     // Compile-time NTADR
                                     byte addrHi = (byte)(addr >> 8);
                                     byte addrLo = (byte)(addr & 0xFF);
-                                    // Remove the compile-time NTADR instructions (LDX #hi, LDA #lo)
-                                    RemoveLastInstructions(2);
+                                    RemoveFoldedNametableLoad();
                                     Emit(Opcode.LDA, AddressMode.Immediate, isVertical ? (byte)(addrHi | NT_UPD_VERT) : addrHi);
                                     Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
                                     Emit(Opcode.LDA, AddressMode.Immediate, addrLo);
@@ -3314,7 +3316,8 @@ partial class IL2NESWriter
                                 {
                                     byte addrHi = (byte)(addr >> 8);
                                     byte addrLo = (byte)(addr & 0xFF);
-                                    RemoveLastInstructions(7);
+                                    RemoveLastInstructions(5); // Ldstr pointer and length
+                                    RemoveFoldedNametableLoad();
                                     Emit(Opcode.LDA, AddressMode.Immediate, (byte)(addrHi | NT_UPD_HORZ));
                                     Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
                                     Emit(Opcode.LDA, AddressMode.Immediate, addrLo);
