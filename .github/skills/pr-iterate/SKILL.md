@@ -3,13 +3,14 @@ name: pr-iterate
 description: >-
   Iterate on a GitHub pull request from a coding agent (like Copilot coding agent)
   until it's ready for human review. Use this skill whenever the user asks to
-  complete a PR, finish a PR, iterate on a PR, review and fix a PR, ship a PR,
-  get a PR green, land a PR, or monitor a coding agent's PR. Also triggers when
-  the user mentions PR numbers (e.g. "#108"), links to github.com pull requests,
-  or says things like "when copilot is done", "clean up that PR", "make it green",
-  or "iterate until CI passes". This skill handles the full lifecycle: code review,
-  CI approval, test fixing, and repeated iteration until the PR is green and ready
-  for human merge.
+  complete a PR, finish a PR, iterate on a PR, review the code and fix issues,
+  ship a PR, get a PR green, land a PR, or monitor a coding agent's PR. Also
+  triggers for requests like "when copilot is done", "clean up that PR", "make
+  it green", or "iterate until CI passes". Do not use for requests limited to
+  addressing inline review comments or review-body feedback; use address-review.
+  A PR number or link alone does not determine the workflow. This skill handles
+  broader PR readiness, CI, and repeated iteration until the PR is ready for
+  human merge.
 ---
 
 # PR Iterate
