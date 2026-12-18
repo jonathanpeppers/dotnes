@@ -20,6 +20,8 @@ sealed class ILValueAnalysis
     public int[][] Inputs { get; }
     public int[][] Outputs { get; }
     public List<int>[] Predecessors { get; }
+    // State flow traverses finally handlers; evaluation-stack flow keeps handlers empty.
+    public List<int>[] StatePredecessors { get; }
     public List<int>[] Consumers { get; }
     public bool[] ProducesValue { get; }
     public bool[] Escapes { get; }
@@ -176,10 +178,59 @@ sealed class ILValueAnalysis
             else if (opcode.FlowControl is FlowControl.Return or FlowControl.Throw)
                 Escape(stack);
         }
+
+        StatePredecessors = Predecessors.Select(predecessors => new List<int>(predecessors)).ToArray();
+        if (finallyRegions != null && finallyRegions.Length > 0)
+        {
+            foreach (var (instruction, leave) in instructions.Select((instruction, index) => (instruction, index))
+                .Where(pair => pair.instruction.OpCode is ILOpCode.Leave or ILOpCode.Leave_s))
+            {
+                if (ILBranchTargets.GetTarget(instruction) is not int targetOffset
+                    || !offsets.TryGetValue(targetOffset, out int target))
+                    continue;
+
+                var exitedRegions = finallyRegions
+                    .Where(region => instruction.Offset >= region.TryOffset
+                        && instruction.Offset < region.TryOffset + region.TryLength
+                        && (targetOffset < region.TryOffset
+                            || targetOffset >= region.TryOffset + region.TryLength))
+                    .OrderBy(region => region.TryLength)
+                    .ToArray();
+                if (exitedRegions.Length == 0
+                    || exitedRegions.Any(region => !offsets.ContainsKey(region.HandlerOffset)))
+                    continue;
+
+                if (!offsets.TryGetValue(exitedRegions[0].HandlerOffset, out int firstHandler))
+                    continue;
+                StatePredecessors[target].Remove(leave);
+                AddStateEdge(leave, firstHandler);
+
+                for (int i = 0; i < exitedRegions.Length; i++)
+                {
+                    int continuationOffset = i + 1 < exitedRegions.Length
+                        ? exitedRegions[i + 1].HandlerOffset
+                        : targetOffset;
+                    if (!offsets.TryGetValue(continuationOffset, out int continuation))
+                        continue;
+                    var region = exitedRegions[i];
+                    for (int end = region.HandlerOffset; end < region.HandlerOffset + region.HandlerLength; end++)
+                        if (offsets.TryGetValue(end, out int endIndex)
+                            && instructions[endIndex].OpCode == ILOpCode.Endfinally)
+                            AddStateEdge(endIndex, continuation);
+                }
+            }
+        }
+
         for (int i = 0; i < Inputs.Length; i++)
             foreach (int producer in Inputs[i])
                 if (producer >= 0)
                     Consumers[producer].Add(i);
+
+        void AddStateEdge(int predecessor, int successor)
+        {
+            if (!StatePredecessors[successor].Contains(predecessor))
+                StatePredecessors[successor].Add(predecessor);
+        }
     }
 
     internal static IEnumerable<int> GetBranchTargets(ILInstruction instruction) => ILBranchTargets.GetTargets(instruction);

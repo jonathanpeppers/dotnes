@@ -28,10 +28,11 @@ static class ArrayOperandLowering
         IReadOnlyDictionary<string, bool[]> arrayParameters, bool[]? methodArrayParameters = null,
         ISet<string>? unsupportedArraySignatures = null, int closureArgIndex = -1, ArrayStorageAnalysis? storage = null,
         Func<ILValueAnalysis, ISet<int>, ILInstruction[]>? materialize = null,
-        Func<ILValueAnalysis, int, bool>? displacedRead = null)
+        Func<ILValueAnalysis, int, bool>? displacedRead = null,
+        TryFinallyRegion[]? finallyRegions = null)
     {
-        var analysis = new ILValueAnalysis(instructions, reflection);
-        storage ??= new ArrayStorageAnalysis([instructions], reflection);
+        var analysis = new ILValueAnalysis(instructions, reflection, finallyRegions);
+        storage ??= new ArrayStorageAnalysis([instructions], reflection, finallyRegionsFor: _ => finallyRegions);
         var selected = new HashSet<int>();
 
         bool Simple(int producer) => producer >= 0 &&
@@ -391,14 +392,15 @@ static class ArrayOperandLowering
         } while (changed);
 
         if (materialize is not null)
-            return ArrayReferenceLowering.Rewrite(materialize(analysis, selected), reflection);
+            return ArrayReferenceLowering.Rewrite(materialize(analysis, selected), reflection, finallyRegions);
 
         // Only the compiler-managed hidden context is an immutable pointer.
         // Ordinary argument values must retain their original evaluation time.
         var contexts = new HashSet<int>(selected.Where(p =>
             closureArgIndex >= 0 && instructions[p].GetLdargIndex() == closureArgIndex));
         return ArrayReferenceLowering.Rewrite(
-            ILExpressionSpiller.Rewrite(instructions, analysis, selected, stableAddressProducers: contexts), reflection);
+            ILExpressionSpiller.Rewrite(instructions, analysis, selected, stableAddressProducers: contexts), reflection,
+            finallyRegions);
 
         void SelectValueExpression(int producer)
         {

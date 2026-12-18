@@ -7,7 +7,8 @@ partial class Transpiler
 {
     static void ValidateStaticArrayInitialization(ILInstruction[] main,
         IReadOnlyDictionary<string, ILInstruction[]> methods, ReflectionCache reflection,
-        IEnumerable<string> aliasNames, IReadOnlyDictionary<ILInstruction[], HashSet<int>> provenStores)
+        IEnumerable<string> aliasNames, IReadOnlyDictionary<ILInstruction[], HashSet<int>> provenStores,
+        Func<ILInstruction[], TryFinallyRegion[]?>? finallyRegionsFor = null)
     {
         var aliases = new HashSet<string>(aliasNames, StringComparer.Ordinal);
         if (aliases.Count == 0)
@@ -15,7 +16,8 @@ partial class Transpiler
 
         var bodies = methods.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
         bodies.Add("main", main);
-        var analyses = bodies.ToDictionary(pair => pair.Key, pair => new ILValueAnalysis(pair.Value, reflection));
+        var analyses = bodies.ToDictionary(pair => pair.Key,
+            pair => new ILValueAnalysis(pair.Value, reflection, finallyRegionsFor?.Invoke(pair.Value)));
         var initializes = bodies.ToDictionary(pair => pair.Key, _ => new HashSet<string>());
         var requires = bodies.ToDictionary(pair => pair.Key, _ => new HashSet<string>());
         var incoming = new Dictionary<string, HashSet<string>[]>();
@@ -32,7 +34,7 @@ partial class Transpiler
                 changed = false;
                 for (int i = 0; i < il.Length; i++)
                 {
-                    var predecessors = analysis.Predecessors[i];
+                    var predecessors = analysis.StatePredecessors[i];
                     var state = new HashSet<string>();
                     if (i > 0 && predecessors.Count > 0)
                     {
@@ -69,7 +71,7 @@ partial class Transpiler
                 var before = incoming[pair.Key] = Analyze(pair.Key);
                 var returns = Enumerable.Range(0, pair.Value.Length).Where(i =>
                     pair.Value[i].OpCode == ILOpCode.Ret &&
-                    (i == 0 || analyses[pair.Key].Predecessors[i].Count > 0)).ToArray();
+                    (i == 0 || analyses[pair.Key].StatePredecessors[i].Count > 0)).ToArray();
                 var effects = returns.Length == 0 ? new HashSet<string>() : new HashSet<string>(before[returns[0]]);
                 foreach (int ret in returns.Skip(1))
                     effects.IntersectWith(before[ret]);
@@ -89,7 +91,7 @@ partial class Transpiler
                 var il = pair.Value;
                 for (int i = 0; i < il.Length; i++)
                 {
-                    if (i > 0 && analyses[pair.Key].Predecessors[i].Count == 0)
+                    if (i > 0 && analyses[pair.Key].StatePredecessors[i].Count == 0)
                         continue;
                     var before = incoming[pair.Key][i];
                     if (il[i].OpCode == ILOpCode.Ldsfld && il[i].String is string field &&

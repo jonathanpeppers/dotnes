@@ -598,10 +598,26 @@ partial class IL2NESWriter : NESWriter
     TryFinallyRegion? FindEnclosingTryRegion(int offset)
     {
         if (TryFinallyRegions == null) return null;
+        TryFinallyRegion? result = null;
         foreach (var r in TryFinallyRegions)
-            if (offset >= r.TryOffset && offset < r.TryOffset + r.TryLength)
-                return r;
-        return null;
+            if (offset >= r.TryOffset && offset < r.TryOffset + r.TryLength
+                && (result == null || r.TryLength < result.Value.TryLength))
+                result = r;
+        return result;
+    }
+
+    bool LeaveExitsMultipleFinallyRegions(int offset, int target)
+    {
+        return TryFinallyRegions != null && TryFinallyRegions.Count(region => offset >= region.TryOffset
+            && offset < region.TryOffset + region.TryLength
+            && (target < region.TryOffset || target >= region.TryOffset + region.TryLength)) > 1;
+    }
+
+    void ValidateFinallyLeave(int offset, int target)
+    {
+        if (LeaveExitsMultipleFinallyRegions(offset, target))
+            throw new TranspileException(
+                "A leave that exits nested try/finally regions is not supported.", MethodName);
     }
 
     /// <summary>

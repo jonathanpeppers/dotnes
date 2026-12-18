@@ -10,17 +10,18 @@ partial class Transpiler
         Dictionary<ILInstruction[], HashSet<int>> ProvenStores)
         PreAllocateArrayAliases(IEnumerable<ILInstruction[]> methods, ReflectionCache reflection, ref int staticBytes,
             IReadOnlyDictionary<string, (ushort Address, int ArraySize)> staticArrays,
-            IReadOnlyDictionary<ILInstruction[], bool[]> arrayParameters)
+            IReadOnlyDictionary<ILInstruction[], bool[]> arrayParameters,
+            Func<ILInstruction[], TryFinallyRegion[]?>? finallyRegionsFor = null)
     {
         var bodies = methods.ToArray();
-        var storage = new ArrayStorageAnalysis(bodies, reflection, arrayParameters);
+        var storage = new ArrayStorageAnalysis(bodies, reflection, arrayParameters, finallyRegionsFor);
         var bindings = new Dictionary<string, (ILInstruction[] Method, int Producer)>(StringComparer.Ordinal);
         var shared = new HashSet<(ILInstruction[] Method, int Producer)>();
         var provenStores = new Dictionary<ILInstruction[], HashSet<int>>();
         var existingAllocations = new Dictionary<(ILInstruction[] Method, int Producer), Local>();
         foreach (var il in bodies)
         {
-            var analysis = new ILValueAnalysis(il, reflection);
+            var analysis = new ILValueAnalysis(il, reflection, finallyRegionsFor?.Invoke(il));
             for (int i = 0; i < il.Length; i++)
             {
                 if (il[i].OpCode != ILOpCode.Stsfld || il[i].String is not string field ||

@@ -41,6 +41,29 @@ public class StaticArrayBindingReviewTests(ITestOutputHelper output) : Execution
         Assert.Contains("array", exception.Message);
     }
 
+    [Fact]
+    public void FinallyStaticReadRequiresAnExecutedBinding()
+    {
+        var exception = Assert.Throws<TranspileException>(() => GetProgramBytes("""
+            byte[] data = new byte[8];
+            data[3] = 42;
+            try
+            {
+                if (peek(0x6000) != 0)
+                    State.Data = data;
+            }
+            finally
+            {
+                byte value = State.Data[3];
+                poke(0x6001, value);
+            }
+            while (true) ;
+            static class State { public static byte[] Data; }
+            """));
+
+        Assert.Contains("initialized on every path", exception.Message);
+    }
+
     [Theory]
     [InlineData(false, 0)]
     [InlineData(false, 1)]

@@ -11,12 +11,13 @@ namespace dotnes;
 partial class Transpiler
 {
     Dictionary<int, PrimitiveTypeCode> GetCompactIntLocalsForMethod(ILInstruction[] instructions,
-        ReflectionCache reflection, string method, bool validateOperations = true)
+        ReflectionCache reflection, string method, bool validateOperations = true,
+        TryFinallyRegion[]? finallyRegions = null)
     {
         if (!NumericTypes.TryGetValue(method, out var types))
             return new();
         var ranges = new NumericRangeAnalysis(instructions, types, NumericTypes, reflection,
-            GetNumericFieldTypes(), _closureNumericFieldTypes);
+            GetNumericFieldTypes(), _closureNumericFieldTypes, finallyRegions);
         var compact = ranges.GetCompactIntLocals(method);
         if (validateOperations)
             ranges.ValidatePromotedArithmetic(method);
@@ -26,13 +27,14 @@ partial class Transpiler
     /// <summary>
     /// Pre-scan IL instructions for conv.u2 + stloc patterns to detect ushort locals.
     /// </summary>
-    HashSet<int> DetectWordLocals(ILInstruction[] instructions, ReflectionCache? reflectionCache = null, string methodName = "main")
+    HashSet<int> DetectWordLocals(ILInstruction[] instructions, ReflectionCache? reflectionCache = null,
+        string methodName = "main", TryFinallyRegion[]? finallyRegions = null)
     {
         var result = new HashSet<int>();
         if (NumericTypes.TryGetValue(methodName, out var types))
         {
             var compactInts = GetCompactIntLocalsForMethod(instructions, reflectionCache ?? new ReflectionCache(), methodName,
-                validateOperations: false);
+                validateOperations: false, finallyRegions: finallyRegions);
             foreach (var entry in compactInts)
                 if (entry.Value is PrimitiveTypeCode.UInt16 or PrimitiveTypeCode.Int16)
                     result.Add(entry.Key);
@@ -215,7 +217,8 @@ partial class Transpiler
         var localByteCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var kvp in userMethods)
         {
-            var wordLocals = DetectWordLocals(kvp.Value, reflectionCache, kvp.Key);
+            var wordLocals = DetectWordLocals(kvp.Value, reflectionCache, kvp.Key,
+                UserMethodExceptionRegions.TryGetValue(kvp.Key, out var regions) ? regions : null);
             localByteCounts[kvp.Key] = EstimateMethodLocalBytes(kvp.Value, wordLocals, structLayouts,
                 closureStructLocalIndex, closureFieldTypes,
                 fixedArrayOffsets != null && fixedArrayOffsets.TryGetValue(kvp.Key, out var reservedOffsets) ? reservedOffsets : null,

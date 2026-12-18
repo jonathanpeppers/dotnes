@@ -6,14 +6,15 @@ partial class Transpiler
 {
     ILInstruction[] MaterializeConditionalValues(ILInstruction[] instructions, ReflectionCache reflection, string method,
         IReadOnlyDictionary<int, PrimitiveTypeCode>? compactInts = null,
-        Func<ILInstruction[], ArrayStorageAnalysis>? arrayAliases = null)
+        Func<ILInstruction[], ArrayStorageAnalysis>? arrayAliases = null,
+        TryFinallyRegion[]? finallyRegions = null)
     {
         if (!NumericTypes.TryGetValue(method, out var signature))
             return instructions;
 
         while (true)
         {
-            var analysis = new ILValueAnalysis(instructions, reflection);
+            var analysis = new ILValueAnalysis(instructions, reflection, finallyRegions);
             var types = GetExpressionValueTypes(instructions, analysis, reflection, method, compactInts);
             var arrays = arrayAliases?.Invoke(instructions);
             var identities = new HashSet<(ILInstruction[] Method, int Producer)>();

@@ -24,7 +24,8 @@ sealed class NumericRangeAnalysis
     public NumericRangeAnalysis(ILInstruction[] instructions, MethodNumericTypes types,
         IReadOnlyDictionary<string, MethodNumericTypes> methods, ReflectionCache reflection,
         IReadOnlyDictionary<string, PrimitiveTypeCode?>? fields = null,
-        IReadOnlyDictionary<string, PrimitiveTypeCode?>? closureFields = null)
+        IReadOnlyDictionary<string, PrimitiveTypeCode?>? closureFields = null,
+        TryFinallyRegion[]? finallyRegions = null)
     {
         this.instructions = instructions;
         this.types = types;
@@ -32,7 +33,7 @@ sealed class NumericRangeAnalysis
         this.reflection = reflection;
         this.fields = fields;
         this.closureFields = closureFields;
-        values = new(instructions, reflection);
+        values = new(instructions, reflection, finallyRegions);
     }
 
     public Dictionary<int, PrimitiveTypeCode> GetCompactIntLocals(string methodName)

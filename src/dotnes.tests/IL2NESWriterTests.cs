@@ -115,21 +115,85 @@ public class IL2NESWriterTests
     }
 
     [Fact]
-    public void PopTruncatedDuplicateKeepsHighByteForShift()
+    public void PopHandlesProducerReachedThroughBackwardBranch()
+    {
+        using var writer = GetWriter();
+        writer.Instructions =
+        [
+            new(ILOpCode.Ldc_i4, Integer: 0x2041, Offset: 0),
+            new(ILOpCode.Dup, Offset: 5),
+            new(ILOpCode.Br_s, Integer: 4, Offset: 6),
+            new(ILOpCode.Pop, Offset: 8),
+            new(ILOpCode.Stloc_0, Offset: 9),
+            new(ILOpCode.Br_s, Integer: 3, Offset: 10),
+            new(ILOpCode.Conv_u1, Offset: 12),
+            new(ILOpCode.Br_s, Integer: -7, Offset: 13),
+            new(ILOpCode.Ret, Offset: 15),
+        ];
+        Assert.Equal(6, new ILValueAnalysis(writer.Instructions, new ReflectionCache()).Inputs[3][0]);
+        writer.ConfigureNumericTypes(new Dictionary<string, MethodNumericTypes>
+        {
+            ["main"] = new([], [PrimitiveTypeCode.UInt16], PrimitiveTypeCode.Void),
+        });
+
+        for (int i = 0; i <= 3; i++)
+        {
+            var instruction = writer.Instructions[i];
+            writer.Index = i;
+            writer.RecordBlockCount(instruction.Offset);
+            if (instruction.Integer is int value)
+                writer.Write(instruction, value);
+            else
+                writer.Write(instruction);
+        }
+
+        Assert.NotEmpty(writer.CurrentBlock!.InstructionsWithLabels);
+    }
+
+    [Fact]
+    public void LeaveExitingNestedFinallyRegionsIsDiagnosed()
+    {
+        using var writer = GetWriter();
+        writer.Instructions = [new(ILOpCode.Leave_s, Integer: 6, Offset: 2)];
+        writer.TryFinallyRegions =
+        [
+            new(0, 4, 8, 2),
+            new(1, 2, 4, 2),
+        ];
+        writer.Index = 0;
+        writer.RecordBlockCount(2);
+
+        var exception = Assert.Throws<TranspileException>(() => writer.Write(writer.Instructions[0], 6));
+
+        Assert.Contains("exits nested try/finally regions", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(ILOpCode.Conv_u1, false)]
+    [InlineData(ILOpCode.Conv_i1, false)]
+    [InlineData(ILOpCode.Conv_u1, true)]
+    [InlineData(ILOpCode.Conv_i1, true)]
+    public void PopTruncatedDuplicateKeepsHighByteForShift(ILOpCode conversion, bool addNop)
     {
         using var writer = GetWriter();
         writer.Variables.WordLocals.Add(0);
-        writer.Instructions =
-        [
+        var instructions = new List<ILInstruction>
+        {
             new(ILOpCode.Ldc_i4, Integer: 0x2041, Offset: 0),
             new(ILOpCode.Stloc_0, Offset: 5),
             new(ILOpCode.Ldloc_0, Offset: 6),
             new(ILOpCode.Dup, Offset: 7),
-            new(ILOpCode.Conv_u1, Offset: 8),
-            new(ILOpCode.Pop, Offset: 9),
-            new(ILOpCode.Ldc_i4_8, Offset: 10),
-            new(ILOpCode.Shr_un, Offset: 11),
-        ];
+            new(conversion, Offset: 8),
+        };
+        if (addNop)
+            instructions.Add(new(ILOpCode.Nop, Offset: 9));
+        instructions.AddRange(
+        [
+            new(ILOpCode.Pop, Offset: addNop ? 10 : 9),
+            new(ILOpCode.Ldc_i4_8, Offset: addNop ? 11 : 10),
+            new(ILOpCode.Shr_un, Offset: addNop ? 12 : 11),
+        ]);
+        writer.Instructions = [.. instructions];
         writer.ConfigureNumericTypes(new Dictionary<string, MethodNumericTypes>
         {
             ["main"] = new([], [PrimitiveTypeCode.UInt16], PrimitiveTypeCode.Void),

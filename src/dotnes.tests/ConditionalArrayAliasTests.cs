@@ -151,4 +151,31 @@ public class ConditionalArrayAliasTests(ITestOutputHelper output) : ExecutionTes
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
         Assert.Equal(0xFD, cpu.SP);
     }
+
+    [Fact]
+    public void SameConditionalArrayIdentityInFinallyRemainsSupported()
+    {
+        var cpu = ExecuteProgram("""
+            try
+            {
+                poke(0x6000, 17);
+            }
+            finally
+            {
+                byte[] first = new byte[8];
+                first[3] = 42;
+                byte[] second = first;
+                byte flag = 1;
+                byte[] alias = flag != 0 ? first : second;
+                poke(0x6001, alias[3]);
+            }
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(17, cpu.Memory[0x6000]);
+        Assert.Equal(42, cpu.Memory[0x6001]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
 }

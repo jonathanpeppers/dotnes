@@ -9,13 +9,14 @@ partial class Transpiler
     readonly Dictionary<string, Dictionary<int, (ILInstruction Instruction, int Expression)>> _inlinedByteExpressionValues
         = new(StringComparer.Ordinal);
 
-    ILInstruction[] InlineByteExpressions(ILInstruction[] instructions, ReflectionCache reflection, string method)
+    ILInstruction[] InlineByteExpressions(ILInstruction[] instructions, ReflectionCache reflection, string method,
+        TryFinallyRegion[]? finallyRegions = null)
     {
         _inlinedByteExpressionValues.Remove(method);
         if (instructions.Length == 0 || _ambiguousByteHelperNames
             || !NumericTypes.TryGetValue(method, out var callerTypes))
             return instructions;
-        var analysis = new ILValueAnalysis(instructions, reflection);
+        var analysis = new ILValueAnalysis(instructions, reflection, finallyRegions);
         var result = new List<ILInstruction>();
         int syntheticOffset = Math.Min(-1, instructions.Min(i => i.Offset) - 1);
         for (int index = 0; index < instructions.Length; index++)

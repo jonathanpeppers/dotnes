@@ -40,7 +40,7 @@ partial class IL2NESWriter
             _numericValues = new ILValueAnalysis(Instructions, _reflectionCache, TryFinallyRegions);
             if (_numericTypes != null)
                 _compactIntLocals = new NumericRangeAnalysis(Instructions, _numericTypes, methods, _reflectionCache,
-                    fields, closureFields)
+                    fields, closureFields, TryFinallyRegions)
                     .GetCompactIntLocals(MethodName ?? "main");
         }
     }
@@ -350,9 +350,8 @@ partial class IL2NESWriter
         return true;
     }
 
-    // Removes the tail of the folded NTADR load before a buffer call reloads the
-    // address. An assignment such as vrambuf_put(address = NTADR_A(1, 2), ...)
-    // ends with the word-local STA/STX, which still needs that load, so keep it.
+    // A non-local word assignment can leave its high-byte STX at the tail;
+    // keep that store when removing the folded NTADR load for the fallback.
     void RemoveFoldedNametableLoad()
     {
         var block = CurrentBlock!;
@@ -391,6 +390,77 @@ partial class IL2NESWriter
         localIndex = assignedLocal ?? localIndex;
         return localIndex.HasValue && Locals.TryGetValue(localIndex.Value, out var address)
             && address.IsWord && address.Address is int location ? (ushort)location : null;
+    }
+
+    bool EmitVramAddressFromRuntimeWord(byte flag)
+    {
+        if (Instructions == null || _numericValues?.Inputs[Index] is not { Length: >= 2 } inputs
+            || inputs[0] < 0 || !TryGetVramAddressLoadAddress(inputs[0], out ushort address))
+            return false;
+
+        var block = CurrentBlock!;
+        if (block.Count >= 2
+            && block[block.Count - 2] is { Opcode: Opcode.LDA, Operand: AbsoluteOperand low }
+            && block[block.Count - 1] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand high }
+            && low.Address == address && high.Address == address + 1)
+        {
+            EmitVramAddressFromLocal(address, flag);
+            return true;
+        }
+
+        if (block.Count >= 4
+            && block[block.Count - 4] is { Opcode: Opcode.LDA, Operand: AbsoluteOperand storedLow }
+            && block[block.Count - 3] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand storedHigh }
+            && storedLow.Address == address && storedHigh.Address == address + 1
+            && block[block.Count - 2].Opcode == Opcode.STA
+            && block[block.Count - 1].Opcode == Opcode.STX)
+        {
+            EmitVramAddressFromRegisters(flag);
+            return true;
+        }
+
+        throw new TranspileException(
+            $"The runtime word address at IL_{Instructions[Index].Offset:X4} cannot be preserved for a VRAM buffer call. " +
+            "Store it in a ushort local before the call.", MethodName);
+    }
+
+    void EmitVramAddressFromRegisters(byte flag)
+    {
+        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
+        Emit(Opcode.TXA, AddressMode.Implied);
+        if (flag != 0)
+            Emit(Opcode.ORA, AddressMode.Immediate, flag);
+        Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
+    }
+
+    bool TryGetVramAddressLoadAddress(int producer, out ushort address)
+    {
+        address = 0;
+        if (Instructions == null || _numericValues == null || producer < 0 || producer >= Instructions.Length)
+            return false;
+
+        var instruction = Instructions[producer];
+        if (instruction.GetLdlocIndex() is int localIndex)
+        {
+            if (Locals.TryGetValue(localIndex, out var local) && local.IsWord && local.Address is int localAddress)
+            {
+                address = (ushort)localAddress;
+                return true;
+            }
+            return false;
+        }
+        if (NumericType(producer) is not (PrimitiveTypeCode.UInt16 or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.Char))
+            return false;
+        if (instruction.OpCode == ILOpCode.Ldsfld && instruction.String is string field
+            && StaticFieldAddresses.TryGetValue(field, out address))
+            return true;
+        if (instruction.OpCode == ILOpCode.Ldfld && instruction.String is string closureField
+            && ClosureFieldAddresses.TryGetValue(closureField, out address))
+            return true;
+        return instruction.OpCode is ILOpCode.Conv_u2 or ILOpCode.Conv_i2
+            && _numericValues.Inputs[producer] is { Length: 1 } inputs
+            && !_numericValues.Predecessors[producer].Any(predecessor => predecessor != producer - 1)
+            && TryGetVramAddressLoadAddress(inputs[0], out address);
     }
 
     void EmitVramAddressFromLocal(ushort address, byte flag)
