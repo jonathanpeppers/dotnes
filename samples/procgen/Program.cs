@@ -27,7 +27,7 @@ while (true)
 {
     ppu_wait_nmi();
     PAD trigger = pad_trigger(0);
-    if ((trigger & PAD.START) != 0)
+    if (pad_pressed(trigger, PAD.START))
     {
         seed = (byte)(seed + 1);
         set_rand(seed);

@@ -45,7 +45,7 @@ while (true)
 {
     ppu_wait_frame();
     PAD pad = pad_poll(0);
-    if ((pad & PAD.A) != 0)
+    if (pad_pressed(pad, PAD.A))
     {
         bank = (byte)((bank + 1) & 1);
         cnrom_set_chr_bank(bank);
