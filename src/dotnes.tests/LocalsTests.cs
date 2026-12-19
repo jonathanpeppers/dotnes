@@ -322,6 +322,54 @@ public class LocalsTests : ExecutionTests
         Assert.Equal(new[] { hi, lo }, writes);
     }
 
+    [Theory]
+    [InlineData("NTADR_A", false, 0x20, false)]
+    [InlineData("NTADR_B", false, 0x24, false)]
+    [InlineData("NTADR_C", false, 0x28, false)]
+    [InlineData("NTADR_D", false, 0x2C, false)]
+    [InlineData("NTADR_A", true, 0x20, false)]
+    [InlineData("NTADR_B", true, 0x24, false)]
+    [InlineData("NTADR_C", true, 0x28, false)]
+    [InlineData("NTADR_D", true, 0x2C, false)]
+    [InlineData("NTADR_A", false, 0x20, true)]
+    [InlineData("NTADR_D", true, 0x2C, true)]
+    public void NametableAddressReturnedFromWordMethod(string intrinsic, bool runtime, byte expectedHigh, bool returnThroughLocal)
+    {
+        string call = $"{intrinsic}({(runtime ? "x" : "1")}, 2)";
+        string returnAddress = returnThroughLocal
+            ? $"ushort result = {call}; if (peek(0x6002) != 0) result = 0x2345; return result;"
+            : $"return {call};";
+        var writes = new List<byte>();
+        ExecuteProgram($$"""
+            vram_adr(GetAddress());
+            ushort address = GetAddress();
+            if (peek(0x6001) != 0)
+                address = 0x1234;
+            vram_adr(address);
+            test_stop();
+            while (true) ;
+
+            static ushort GetAddress()
+            {
+                {{(runtime ? "byte x = peek(0x6000); x &= 31;" : "")}}
+                {{returnAddress}}
+            }
+
+            static extern void test_stop();
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 1;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        Assert.Equal(new byte[] { expectedHigh, 0x41, expectedHigh, 0x41 }, writes);
+    }
+
     // NTADR_A(1, 2) = $2041. vrambuf_put writes hi | $40 (horizontal), lo, length, data, $FF.
     [Theory]
     [InlineData("vram_adr(address = NTADR_A(1, 2));", 3, false)]
