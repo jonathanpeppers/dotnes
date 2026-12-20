@@ -353,6 +353,14 @@ partial class IL2NESWriter
         return true;
     }
 
+    // Runtime NTADR saves the low byte in TEMP2 and the high byte in TEMP.
+    void EmitLoadNametableAddressIntoAX()
+    {
+        Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+        Emit(Opcode.LDX, AddressMode.ZeroPage, TEMP);
+        _ntadrRuntimeResult = false;
+    }
+
     // A non-local word assignment can leave its high-byte STX at the tail;
     // keep that store when removing the folded NTADR load for the fallback.
     void RemoveFoldedNametableLoad()
@@ -517,13 +525,8 @@ partial class IL2NESWriter
             return;
         int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 1
             ? _numericValues.Inputs[Index][0] : -1;
-        // Runtime NTADR saves the low byte in TEMP2 and the high byte in TEMP.
         if (_ntadrRuntimeResult && producer == _ntadrRuntimeProducer)
-        {
-            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
-            Emit(Opcode.LDX, AddressMode.ZeroPage, TEMP);
-            _ntadrRuntimeResult = false;
-        }
+            EmitLoadNametableAddressIntoAX();
         // Folded NTADR and other word values already in A:X need no preparation.
         else if (_ushortInAX || HasFoldedNametableAddressInAX(producer))
             return;

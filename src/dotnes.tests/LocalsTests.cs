@@ -628,6 +628,90 @@ public class LocalsTests : ExecutionTests
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 
+    // Exercise every nametable with both folded and runtime coordinates.
+    [Theory]
+    [InlineData("NTADR_A", false, 0x20)]
+    [InlineData("NTADR_B", false, 0x24)]
+    [InlineData("NTADR_C", false, 0x28)]
+    [InlineData("NTADR_D", false, 0x2C)]
+    [InlineData("NTADR_A", true, 0x20)]
+    [InlineData("NTADR_B", true, 0x24)]
+    [InlineData("NTADR_C", true, 0x28)]
+    [InlineData("NTADR_D", true, 0x2C)]
+    public void NametableAddressStoredInWordStaticField(string intrinsic, bool runtime, byte expectedHigh)
+    {
+        // Keep runtime x in a real local; the emulator supplies the same x = 1 as the folded case.
+        string call = $"{intrinsic}({(runtime ? "x" : "1")}, 2)";
+        var writes = new List<byte>();
+        ExecuteProgram($$"""
+            {{(runtime ? "byte x = peek(0x6000); x &= 31;" : "")}}
+            // Read a standalone store back from the field.
+            State.address = {{call}};
+            vram_adr(State.address);
+            // Check both the assignment expression and the stored field.
+            vram_adr(State.assigned = {{call}});
+            vram_adr(State.assigned);
+            // Check the expression and every destination in a chain of stores.
+            vram_adr(State.first = State.second = State.third = {{call}});
+            vram_adr(State.first);
+            vram_adr(State.second);
+            vram_adr(State.third);
+            test_stop();
+            while (true) ;
+
+            static extern void test_stop();
+            static class State { public static ushort address, assigned, first, second, third; }
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 1;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        // Each vram_adr writes the high byte first, then the low byte ($41).
+        Assert.Equal(new byte[]
+        {
+            expectedHigh, 0x41, expectedHigh, 0x41, expectedHigh, 0x41,
+            expectedHigh, 0x41, expectedHigh, 0x41, expectedHigh, 0x41, expectedHigh, 0x41,
+        }, writes);
+    }
+
+    [Fact]
+    public void RuntimeNametableStaticFieldStoreDoesNotAffectNextFoldedStore()
+    {
+        var writes = new List<byte>();
+        ExecuteProgram("""
+            byte x = peek(0x6000);
+            x &= 31;
+            // A runtime result must not leave stale scratch state for the folded store.
+            State.runtime = NTADR_C(x, 2);
+            State.folded = NTADR_B(3, 4);
+            vram_adr(State.runtime);
+            vram_adr(State.folded);
+            test_stop();
+            while (true) ;
+
+            static extern void test_stop();
+            static class State { public static ushort runtime, folded; }
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 1;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        // NTADR_C(1, 2) = $2841; NTADR_B(3, 4) = $2483.
+        Assert.Equal(new byte[] { 0x28, 0x41, 0x24, 0x83 }, writes);
+    }
+
     [Fact]
     public void WordStaticFieldAssignmentPreservesHighByteStore()
     {
