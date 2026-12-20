@@ -773,6 +773,41 @@ public class LocalsTests : ExecutionTests
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 
+    [Theory]
+    [InlineData("vrambuf_put", "buf, 1", 0x64)]
+    [InlineData("vrambuf_put_vert", "buf, 1", 0xE4)]
+    [InlineData("vrambuf_put", "\"B\"", 0x64)]
+    public void VramBufferUsesRuntimeNametableAddressAssignedToStaticField(string put, string data, byte expectedHigh)
+    {
+        var writes = new List<byte>();
+        var cpu = ExecuteProgram($$"""
+            {{(data == "buf, 1" ? "byte[] buf = new byte[1]; buf[0] = (byte)'B';" : "")}}
+            byte x = peek(0x6000);
+            x &= 31;
+            {{put}}(State.address = NTADR_B(x, 2), {{data}});
+            vram_adr(State.address);
+            test_stop();
+            while (true) ;
+
+            static extern void test_stop();
+            static class State { public static ushort address; }
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 3;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        // The buffer gets the direction flag; the stored word remains $2443.
+        Assert.Equal(new byte[] { expectedHigh, 0x43, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(new byte[] { 0x24, 0x43 }, writes);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
     [Fact]
     public void ByteMaxValue()
     {

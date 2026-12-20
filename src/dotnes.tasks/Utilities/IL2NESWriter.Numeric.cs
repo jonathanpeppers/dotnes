@@ -370,35 +370,41 @@ partial class IL2NESWriter
             RemoveLastInstructions(2);
     }
 
-    ushort? GetVramAddressLocal()
+    ushort? GetVramAddressStorage()
     {
         if (Instructions == null || _numericValues?.Inputs[Index] is not { Length: 2 or 3 } inputs || inputs[0] < 0)
             return null;
 
         int producer = inputs[0], data = inputs[1];
-        int? localIndex = Instructions[producer].GetLdlocIndex();
         // Only use a store if it runs on every path from the producer to the data argument.
-        int? assignedLocal = null;
+        int assignedStore = -1;
         for (int i = producer + 1; i <= data; i++)
         {
             if (_numericValues.Predecessors[i].Any(p => p != i - 1))
             {
-                assignedLocal = null;
+                assignedStore = -1;
                 break;
             }
             if (i == data)
                 break;
-            if (Instructions[i].GetStlocIndex() is int storedLocal
+            var instruction = Instructions[i];
+            if ((instruction.GetStlocIndex() != null
+                    || instruction.OpCode == ILOpCode.Stsfld && IsNametableAddressCall(Instructions[producer]))
                 && _numericValues.Inputs[i] is { Length: 1 } store && store[0] == producer)
-                assignedLocal = storedLocal;
-            else if (Instructions[i].OpCode is not (ILOpCode.Dup or ILOpCode.Nop))
+                assignedStore = i;
+            else if (instruction.OpCode is not (ILOpCode.Dup or ILOpCode.Nop))
             {
-                assignedLocal = null;
+                assignedStore = -1;
                 break;
             }
         }
 
-        localIndex = assignedLocal ?? localIndex;
+        if (assignedStore >= 0 && Instructions[assignedStore] is { OpCode: ILOpCode.Stsfld, String: string field }
+            && WordStaticFields.Contains(field) && StaticFieldAddresses.TryGetValue(field, out ushort fieldAddress))
+            return fieldAddress;
+
+        int? localIndex = assignedStore >= 0 ? Instructions[assignedStore].GetStlocIndex() : null;
+        localIndex ??= Instructions[producer].GetLdlocIndex();
         return localIndex.HasValue && Locals.TryGetValue(localIndex.Value, out var address)
             && address.IsWord && address.Address is int location ? (ushort)location : null;
     }
@@ -415,7 +421,7 @@ partial class IL2NESWriter
             && block[block.Count - 1] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand high }
             && low.Address == address && high.Address == address + 1)
         {
-            EmitVramAddressFromLocal(address, flag);
+            EmitVramAddressFromStorage(address, flag);
             return true;
         }
 
@@ -474,7 +480,7 @@ partial class IL2NESWriter
             && TryGetVramAddressLoadAddress(inputs[0], out address);
     }
 
-    void EmitVramAddressFromLocal(ushort address, byte flag)
+    void EmitVramAddressFromStorage(ushort address, byte flag)
     {
         var block = CurrentBlock!;
         if (block.Count >= 2
@@ -525,6 +531,7 @@ partial class IL2NESWriter
             return;
         int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 1
             ? _numericValues.Inputs[Index][0] : -1;
+        // Runtime NTADR saves the low byte in TEMP2 and the high byte in TEMP.
         if (_ntadrRuntimeResult && producer == _ntadrRuntimeProducer)
             EmitLoadNametableAddressIntoAX();
         // Folded NTADR and other word values already in A:X need no preparation.

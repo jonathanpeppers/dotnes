@@ -3295,9 +3295,9 @@ partial class IL2NESWriter
                                         Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
                                     }
                                 }
-                                else if (GetVramAddressLocal() is ushort addressLocal)
+                                else if (GetVramAddressStorage() is ushort addressStorage)
                                 {
-                                    EmitVramAddressFromLocal(addressLocal, isVertical ? NT_UPD_VERT : (byte)0);
+                                    EmitVramAddressFromStorage(addressStorage, isVertical ? NT_UPD_VERT : (byte)0);
                                 }
                                 else if (!EmitVramAddressFromRuntimeWord(isVertical ? NT_UPD_VERT : (byte)0))
                                 {
@@ -3348,9 +3348,9 @@ partial class IL2NESWriter
                                 else
                                 {
                                     RemoveLastInstructions(5); // Ldstr pointer and length
-                                    if (GetVramAddressLocal() is ushort addressLocal)
+                                    if (GetVramAddressStorage() is ushort addressStorage)
                                     {
-                                        EmitVramAddressFromLocal(addressLocal, NT_UPD_HORZ);
+                                        EmitVramAddressFromStorage(addressStorage, NT_UPD_HORZ);
                                     }
                                     else if (!EmitVramAddressFromRuntimeWord(NT_UPD_HORZ))
                                     {
