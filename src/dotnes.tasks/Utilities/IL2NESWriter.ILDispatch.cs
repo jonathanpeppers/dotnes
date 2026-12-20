@@ -1878,10 +1878,12 @@ partial class IL2NESWriter
                     // or a method call. Scan forward: if we hit stfld/ldfld for a closure field
                     // first, it's initialization/access. A call can be the value expression
                     // being stored (for example `address = NextAddress()` or `peek(...)`),
-                    // so calls do not prove this is a closure argument. Stop at another
-                    // ldloca (a different address expression) instead.
+                    // so calls do not prove this is a closure argument when their result is
+                    // stored in a closure field. A call that consumes the closure reference
+                    // (a capturing local function) is not followed by such a store/load.
                     bool isInit = false;
-                    for (int k = Index + 1; k < Math.Min(Index + 12, Instructions.Length); k++)
+                    int scanLimit = Math.Min(Index + 12, Instructions.Length);
+                    for (int k = Index + 1; k < scanLimit; k++)
                     {
                         if (Instructions[k].OpCode is ILOpCode.Stfld or ILOpCode.Ldfld
                             && Instructions[k].String is string fn
@@ -1889,6 +1891,23 @@ partial class IL2NESWriter
                         {
                             isInit = true;
                             break;
+                        }
+                        if (Instructions[k].OpCode is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj)
+                        {
+                            int next = k + 1;
+                            while (next < scanLimit
+                                && Instructions[next].OpCode is ILOpCode.Conv_u1 or ILOpCode.Conv_i1
+                                    or ILOpCode.Conv_u2 or ILOpCode.Conv_i2
+                                    or ILOpCode.Conv_u4 or ILOpCode.Conv_i4
+                                    or ILOpCode.Conv_u8 or ILOpCode.Conv_i8)
+                                next++;
+                            if (next >= scanLimit
+                                || Instructions[next].OpCode is not (ILOpCode.Stfld or ILOpCode.Ldfld)
+                                || Instructions[next].String is not string nextField
+                                || !ClosureFieldTypes.ContainsKey(nextField))
+                                break;
+                            k = next - 1;
+                            continue;
                         }
                         if (Instructions[k].OpCode is ILOpCode.Ldloca or ILOpCode.Ldloca_s)
                             break;

@@ -199,13 +199,57 @@ partial class IL2NESWriter
                 {
                     int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 2
                         ? _numericValues.Inputs[Index][1] : -1;
+                    // A narrowing conversion between the producer and stfld discards the high byte.
+                    int valueProducer = producer;
+                    bool narrowedToByte = false;
+                    bool narrowedSigned = false;
+                    while (valueProducer >= 0 && Instructions != null && valueProducer < Instructions.Length)
+                    {
+                        var conversion = Instructions[valueProducer].OpCode;
+                        if (conversion is not (ILOpCode.Conv_u1 or ILOpCode.Conv_i1
+                            or ILOpCode.Conv_u2 or ILOpCode.Conv_i2
+                            or ILOpCode.Conv_u4 or ILOpCode.Conv_i4
+                            or ILOpCode.Conv_u8 or ILOpCode.Conv_i8))
+                            break;
+                        if (conversion is ILOpCode.Conv_u1 or ILOpCode.Conv_i1)
+                        {
+                            narrowedToByte = true;
+                            narrowedSigned = conversion == ILOpCode.Conv_i1;
+                        }
+                        valueProducer = _numericValues != null && _numericValues.Inputs[valueProducer].Length == 1
+                            ? _numericValues.Inputs[valueProducer][0] : -1;
+                    }
                     int blockCount = GetBufferedBlockCount();
                     bool immediateWordInAX = blockCount >= 2
                         && GetBufferedInstruction(blockCount - 2).Opcode == Opcode.LDX
                         && GetBufferedInstruction(blockCount - 2).Mode == AddressMode.Immediate
                         && GetBufferedInstruction(blockCount - 1).Opcode == Opcode.LDA
                         && GetBufferedInstruction(blockCount - 1).Mode == AddressMode.Immediate;
-                    if (_ntadrRuntimeResult)
+                    if (narrowedToByte)
+                    {
+                        // The high byte the producer left in X or TEMP is discarded by the conversion.
+                        if (_ntadrRuntimeResult)
+                        {
+                            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+                            _ntadrRuntimeResult = false;
+                        }
+                        else if (!immediateWordInAX && !_runtimeValueInA)
+                        {
+                            if (valueProducer >= 0 && Instructions![valueProducer].GetLdcValue() is int narrowConstant)
+                                Emit(Opcode.LDA, AddressMode.Immediate, (byte)narrowConstant);
+                            else if (valueProducer >= 0 && PureNumericOperand(valueProducer, out _))
+                                EmitNumericOperand(valueProducer);
+                            else
+                                throw new TranspileException(
+                                    $"Store to captured word '{fieldName}' at IL_{Instructions?[Index].Offset:X4} " +
+                                    "needs a materialized scalar value. Store the source in an explicitly typed " +
+                                    "byte, sbyte, short or ushort local first.", MethodName);
+                        }
+                        Emit(Opcode.STA, AddressMode.Absolute, addr);
+                        EmitNumericExtension(narrowedSigned);
+                        Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
+                    }
+                    else if (_ntadrRuntimeResult)
                     {
                         // Runtime NTADR_A/B/C/D leaves its low byte in TEMP2 and high byte in TEMP.
                         Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
