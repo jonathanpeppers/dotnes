@@ -154,7 +154,7 @@ partial class IL2NESWriter
     void HandleStfld(string fieldName)
     {
         // Handle closure struct field store
-        if ((_pendingClosureAccess || _pendingStructLocal != null)
+        if ((_pendingClosureAccess || _pendingStructLocal == ClosureStructLocalIndex)
             && ClosureFieldTypes != null
             && ClosureFieldTypes.ContainsKey(fieldName))
         {
@@ -183,6 +183,14 @@ partial class IL2NESWriter
 
                 if (fieldSize == 1)
                 {
+                    if (_ntadrRuntimeResult)
+                    {
+                        // Runtime NTADR_A/B/C/D leaves its low address byte in TEMP2.
+                        Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+                        _ntadrRuntimeResult = false;
+                        _runtimeValueInA = true;
+                        _ushortInAX = false;
+                    }
                     if (_runtimeValueInA)
                     {
                         Emit(Opcode.STA, AddressMode.Absolute, addr);
@@ -213,8 +221,11 @@ partial class IL2NESWriter
                             break;
                         if (conversion is ILOpCode.Conv_u1 or ILOpCode.Conv_i1)
                         {
+                            // Walking back from the store, the first byte conversion
+                            // is the last one executed, so it decides the sign extension.
+                            if (!narrowedToByte)
+                                narrowedSigned = conversion == ILOpCode.Conv_i1;
                             narrowedToByte = true;
-                            narrowedSigned = conversion == ILOpCode.Conv_i1;
                         }
                         valueProducer = _numericValues != null && _numericValues.Inputs[valueProducer].Length == 1
                             ? _numericValues.Inputs[valueProducer][0] : -1;
@@ -388,7 +399,7 @@ partial class IL2NESWriter
     {
         // Handle closure struct field load (from ldarg.0 in closure methods
         // or ldloca.s in main)
-        if ((_pendingClosureAccess || _pendingStructLocal != null)
+        if ((_pendingClosureAccess || _pendingStructLocal == ClosureStructLocalIndex)
             && ClosureFieldTypes != null
             && ClosureFieldTypes.ContainsKey(fieldName))
         {

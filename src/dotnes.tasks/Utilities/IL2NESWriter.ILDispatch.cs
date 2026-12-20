@@ -1874,45 +1874,41 @@ partial class IL2NESWriter
                 if (ClosureStructLocalIndex >= 0 && operand == ClosureStructLocalIndex
                     && Instructions is not null && ClosureFieldTypes != null)
                 {
-                    // Determine if this ldloca.s is for closure field init/access (stfld/ldfld)
-                    // or a method call. Scan forward: if we hit stfld/ldfld for a closure field
-                    // first, it's initialization/access. A call can be the value expression
-                    // being stored (for example `address = NextAddress()` or `peek(...)`),
-                    // so calls do not prove this is a closure argument when their result is
-                    // stored in a closure field. A call that consumes the closure reference
-                    // (a capturing local function) is not followed by such a store/load.
-                    bool isInit = false;
-                    int scanLimit = Math.Min(Index + 12, Instructions.Length);
-                    for (int k = Index + 1; k < scanLimit; k++)
+                    // This ldloca.s is the receiver of a closure field access when
+                    // the IL value analysis shows its value feeding an stfld/ldfld
+                    // receiver input. A call that consumes the address as an argument
+                    // (a capturing local function) is not a field receiver. Using the
+                    // stack producer instead of instruction adjacency also accepts
+                    // computed value expressions (arithmetic, nested calls).
+                    bool isReceiver = false;
+                    if (_numericValues != null && Index < _numericValues.Inputs.Length)
                     {
-                        if (Instructions[k].OpCode is ILOpCode.Stfld or ILOpCode.Ldfld
-                            && Instructions[k].String is string fn
-                            && ClosureFieldTypes.ContainsKey(fn))
+                        for (int k = Index + 1; k < Instructions.Length; k++)
                         {
-                            isInit = true;
-                            break;
+                            var op = Instructions[k].OpCode;
+                            if (op is ILOpCode.Stfld or ILOpCode.Ldfld or ILOpCode.Ldflda)
+                            {
+                                if (_numericValues.Inputs[k].Length >= 1 && _numericValues.Inputs[k][0] == Index)
+                                {
+                                    if (Instructions[k].String is string receiverField
+                                        && ClosureFieldTypes.ContainsKey(receiverField))
+                                        isReceiver = true;
+                                    break;
+                                }
+                            }
+                            else if (op is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj)
+                            {
+                                if (_numericValues.Inputs[k].Contains(Index))
+                                    break; // consumed as an argument to a call
+                            }
+                            else if (op is ILOpCode.Ret)
+                            {
+                                if (_numericValues.Inputs[k].Contains(Index))
+                                    break;
+                            }
                         }
-                        if (Instructions[k].OpCode is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj)
-                        {
-                            int next = k + 1;
-                            while (next < scanLimit
-                                && Instructions[next].OpCode is ILOpCode.Conv_u1 or ILOpCode.Conv_i1
-                                    or ILOpCode.Conv_u2 or ILOpCode.Conv_i2
-                                    or ILOpCode.Conv_u4 or ILOpCode.Conv_i4
-                                    or ILOpCode.Conv_u8 or ILOpCode.Conv_i8)
-                                next++;
-                            if (next >= scanLimit
-                                || Instructions[next].OpCode is not (ILOpCode.Stfld or ILOpCode.Ldfld)
-                                || Instructions[next].String is not string nextField
-                                || !ClosureFieldTypes.ContainsKey(nextField))
-                                break;
-                            k = next - 1;
-                            continue;
-                        }
-                        if (Instructions[k].OpCode is ILOpCode.Ldloca or ILOpCode.Ldloca_s)
-                            break;
                     }
-                    if (!isInit)
+                    if (!isReceiver)
                         break; // Skip — closure ref before a call
                 }
                 _pendingStructLocal = operand;
