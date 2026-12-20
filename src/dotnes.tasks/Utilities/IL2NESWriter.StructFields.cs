@@ -199,7 +199,28 @@ partial class IL2NESWriter
                 {
                     int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 2
                         ? _numericValues.Inputs[Index][1] : -1;
-                    if (_runtimeValueInA && _ushortInAX && WordNumericType(NumericType(producer)))
+                    int blockCount = GetBufferedBlockCount();
+                    bool immediateWordInAX = blockCount >= 2
+                        && GetBufferedInstruction(blockCount - 2).Opcode == Opcode.LDX
+                        && GetBufferedInstruction(blockCount - 2).Mode == AddressMode.Immediate
+                        && GetBufferedInstruction(blockCount - 1).Opcode == Opcode.LDA
+                        && GetBufferedInstruction(blockCount - 1).Mode == AddressMode.Immediate;
+                    if (_ntadrRuntimeResult)
+                    {
+                        // Runtime NTADR_A/B/C/D leaves its low byte in TEMP2 and high byte in TEMP.
+                        Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+                        Emit(Opcode.STA, AddressMode.Absolute, addr);
+                        Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP);
+                        Emit(Opcode.STA, AddressMode.Absolute, (ushort)(addr + 1));
+                        _ntadrRuntimeResult = false;
+                    }
+                    else if (immediateWordInAX)
+                    {
+                        // Folded NTADR_A/B/C/D and other word immediates are already in A (low) and X (high).
+                        Emit(Opcode.STA, AddressMode.Absolute, addr);
+                        Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
+                    }
+                    else if (_runtimeValueInA && _ushortInAX && WordNumericType(NumericType(producer)))
                     {
                         Emit(Opcode.STA, AddressMode.Absolute, addr);
                         Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
@@ -282,7 +303,9 @@ partial class IL2NESWriter
         }
 
         if (_pendingStructLocal is null)
-            throw new InvalidOperationException($"stfld '{fieldName}' without preceding ldloca.s or ldelema");
+            throw new TranspileException(
+                $"stfld '{fieldName}' without preceding ldloca.s or ldelema. " +
+                "Store the value in a supported local or expression form.", MethodName);
 
         {
             int localIndex = _pendingStructLocal.Value;

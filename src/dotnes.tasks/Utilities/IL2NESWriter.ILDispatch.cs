@@ -1874,10 +1874,12 @@ partial class IL2NESWriter
                 if (ClosureStructLocalIndex >= 0 && operand == ClosureStructLocalIndex
                     && Instructions is not null && ClosureFieldTypes != null)
                 {
-                    // Determine if this ldloca.s is for closure field init (stfld) or
-                    // a method call. Scan forward: if we hit stfld/ldfld for a closure
-                    // field first, it's initialization. If we hit call first, it's a
-                    // method invocation — skip (closure ref is implicit).
+                    // Determine if this ldloca.s is for closure field init/access (stfld/ldfld)
+                    // or a method call. Scan forward: if we hit stfld/ldfld for a closure field
+                    // first, it's initialization/access. A call can be the value expression
+                    // being stored (for example `address = NextAddress()` or `peek(...)`),
+                    // so calls do not prove this is a closure argument. Stop at another
+                    // ldloca (a different address expression) instead.
                     bool isInit = false;
                     for (int k = Index + 1; k < Math.Min(Index + 12, Instructions.Length); k++)
                     {
@@ -1888,7 +1890,7 @@ partial class IL2NESWriter
                             isInit = true;
                             break;
                         }
-                        if (Instructions[k].OpCode == ILOpCode.Call)
+                        if (Instructions[k].OpCode is ILOpCode.Ldloca or ILOpCode.Ldloca_s)
                             break;
                     }
                     if (!isInit)
