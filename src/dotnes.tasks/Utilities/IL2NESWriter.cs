@@ -295,11 +295,17 @@ partial class IL2NESWriter : NESWriter
         set => _savedState = value ? SavedValueState.UshortToTemp : SavedValueState.None;
     }
 
+    int _ntadrRuntimeProducer = -1;
+
     /// <summary>
     /// True when a runtime NTADR result (A=lo, X=hi) is available.
     /// Used by vrambuf_put handler to detect runtime vs compile-time address.
     /// </summary>
-    bool _ntadrRuntimeResult;
+    bool _ntadrRuntimeResult
+    {
+        get => _ntadrRuntimeProducer >= 0;
+        set => _ntadrRuntimeProducer = value ? Index : -1;
+    }
 
     // ── Dup cascade state ────────────────────────────────────────────
     // Replaces the former _dupCascadeActive (bool) and _dupPendingSave

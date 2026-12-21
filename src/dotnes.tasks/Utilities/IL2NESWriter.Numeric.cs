@@ -330,14 +330,17 @@ partial class IL2NESWriter
         }
     }
 
+    static bool IsNametableAddressCall(ILInstruction instruction) =>
+        instruction is { OpCode: ILOpCode.Call, String: nameof(NES.NESLib.NTADR_A)
+            or nameof(NES.NESLib.NTADR_B) or nameof(NES.NESLib.NTADR_C) or nameof(NES.NESLib.NTADR_D) };
+
     // Detect a folded NTADR result still in A:X through straight-line dup/nop.
     // Setting the word flag in the emitter would change the instruction sequence
     // that the string VRAM buffer call expects.
     bool HasFoldedNametableAddressInAX(int producerIndex)
     {
         if (producerIndex < 0 || producerIndex >= Index || _ntadrRuntimeResult || Instructions == null
-            || Instructions[producerIndex] is not { OpCode: ILOpCode.Call, String: nameof(NES.NESLib.NTADR_A)
-                or nameof(NES.NESLib.NTADR_B) or nameof(NES.NESLib.NTADR_C) or nameof(NES.NESLib.NTADR_D) })
+            || !IsNametableAddressCall(Instructions[producerIndex]))
             return false;
 
         // A straight-line dup copies the producer on the IL stack without changing A:X.
@@ -510,15 +513,25 @@ partial class IL2NESWriter
     internal void PrepareNumericReturn(ILInstruction instruction)
     {
         if (instruction.OpCode != ILOpCode.Ret || _numericTypes == null
-            || !WordNumericType(_numericTypes.ReturnType) || _ushortInAX)
+            || !WordNumericType(_numericTypes.ReturnType))
             return;
         int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 1
             ? _numericValues.Inputs[Index][0] : -1;
-        bool signed = SignedNumericType(NumericType(producer));
-        if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant)
+        // Runtime NTADR saves the low byte in TEMP2 and the high byte in TEMP.
+        if (_ntadrRuntimeResult && producer == _ntadrRuntimeProducer)
+        {
+            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+            Emit(Opcode.LDX, AddressMode.ZeroPage, TEMP);
+            _ntadrRuntimeResult = false;
+        }
+        // Folded NTADR and other word values already in A:X need no preparation.
+        else if (_ushortInAX || HasFoldedNametableAddressInAX(producer))
+            return;
+        // Constants need their high byte loaded; narrow values need sign or zero extension.
+        else if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant)
             Emit(Opcode.LDX, AddressMode.Immediate, (byte)(constant >> 8));
         else
-            EmitNumericExtension(signed);
+            EmitNumericExtension(SignedNumericType(NumericType(producer)));
         _ushortInAX = true;
     }
 

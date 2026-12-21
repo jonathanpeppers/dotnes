@@ -160,6 +160,8 @@ partial class IL2NESWriter
                     _ushortInAX = false;
                     _dupPreservedUshortHi = false;
                 }
+                if (_ntadrRuntimeResult && (remaining == null || Array.IndexOf(remaining, _ntadrRuntimeProducer) < 0))
+                    _ntadrRuntimeResult = false;
                 _dupCascadeActive = false;
                 _dupPendingSave = false;
                 break;
@@ -2121,6 +2123,7 @@ partial class IL2NESWriter
                                 Emit(Opcode.LDA, AddressMode.Immediate, checked((byte)(address & 0xFF)));
                                 Stack.Push(address);
                                 _runtimeValueInA = false;
+                                _ntadrRuntimeResult = false;
                             }
                             else
                             {
