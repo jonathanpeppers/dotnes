@@ -370,6 +370,44 @@ public class LocalsTests : ExecutionTests
         Assert.Equal(new byte[] { expectedHigh, 0x41, expectedHigh, 0x41 }, writes);
     }
 
+    [Theory]
+    [InlineData("_ = NTADR_A(x, 2); return NTADR_B(2, 3);", 0x24, 0x62)]
+    [InlineData("_ = NTADR_A(x, 2); ushort result = NTADR_B(2, 3); if (peek(0x6002) != 0) result = 0x2345; return result;", 0x24, 0x62)]
+    [InlineData("_ = NTADR_B(2, 3); return NTADR_A(x, 2);", 0x20, 0x41)]
+    public void MixedRuntimeAndFoldedNametableAddressReturnedFromWordMethod(string body, byte expectedHigh, byte expectedLow)
+    {
+        var writes = new List<byte>();
+        ExecuteProgram($$"""
+            vram_adr(GetAddress());
+            ushort address = GetAddress();
+            if (peek(0x6001) != 0)
+                address = 0x1234;
+            vram_adr(address);
+            test_stop();
+            while (true) ;
+
+            static ushort GetAddress()
+            {
+                byte x = peek(0x6000);
+                x &= 31;
+                {{body}}
+            }
+
+            static extern void test_stop();
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 1;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        Assert.Equal(new byte[] { expectedHigh, expectedLow, expectedHigh, expectedLow }, writes);
+    }
+
     // NTADR_A(1, 2) = $2041. vrambuf_put writes hi | $40 (horizontal), lo, length, data, $FF.
     [Theory]
     [InlineData("vram_adr(address = NTADR_A(1, 2));", 3, false)]
