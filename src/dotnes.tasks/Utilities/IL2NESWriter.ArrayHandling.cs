@@ -2294,6 +2294,134 @@ partial class IL2NESWriter
         _ushortInAX = true;
     }
 
+    // Keyed by stelem.i2 instruction index; variable indexes are captured in a local slot.
+    readonly Dictionary<int, (int? Constant, ushort? Address)> _nametableWordArrayIndexes = new();
+
+    // Defer array and index loads so they cannot be mistaken for NTADR arguments or leak onto the cc65 stack.
+    bool TryDeferNametableWordArrayOperand(ILInstruction instruction)
+    {
+        if (Instructions == null || _numericValues == null)
+            return false;
+
+        foreach (int store in _numericValues.Consumers[Index])
+        {
+            if (Instructions[store].OpCode != ILOpCode.Stelem_i2
+                || _numericValues.Inputs[store] is not { Length: 3 } inputs
+                || inputs[0] < 0 || inputs[1] < 0 || inputs[2] < 0
+                || !IsNametableAddressCall(Instructions[inputs[2]]))
+                continue;
+
+            var array = Instructions[inputs[0]];
+            var index = Instructions[inputs[1]];
+            int? indexConstant = index.GetLdcValue();
+            int? indexLocal = index.GetLdlocIndex();
+            if ((array.OpCode != ILOpCode.Newarr && array.GetLdlocIndex() == null)
+                || (indexConstant == null && indexLocal == null))
+                continue;
+            // Only defer when the same producers reach the store without a control-flow merge.
+            bool straightLine = true;
+            for (int i = inputs[0] + 1; i <= store; i++)
+                if (_numericValues.Predecessors[i].Any(p => p != i - 1))
+                    straightLine = false;
+            if (!straightLine)
+                continue;
+
+            if (Index == inputs[0] && instruction.GetLdlocIndex() is int arrayLocal)
+            {
+                // Preserve the IL stack entry without emitting an unused array-reference load.
+                Stack.Push(Locals[arrayLocal].Value);
+                previous = instruction.OpCode;
+                return true;
+            }
+            if (Index != inputs[1])
+                continue;
+
+            ushort? address = null;
+            if (indexLocal is int localIndex)
+            {
+                if (!Locals.TryGetValue(localIndex, out var indexValue) || indexValue.Address is not int localAddress)
+                    throw new TranspileException("stelem.i2: variable index requires a local variable.", MethodName);
+                // Evaluate the index before the NTADR arguments can change it.
+                address = (ushort)(local + LocalCount++);
+                Emit(Opcode.LDA, AddressMode.Absolute, (ushort)localAddress);
+                Emit(Opcode.STA, AddressMode.Absolute, address.Value);
+                Stack.Push(indexValue.Value);
+            }
+            else
+                Stack.Push(indexConstant!.Value);
+
+            _nametableWordArrayIndexes[store] = (indexConstant, address);
+            _accState = AccumulatorState.Empty;
+            _savedRuntimeToTemp = false;
+            _lastLoadedLocalIndex = null;
+            previous = instruction.OpCode;
+            return true;
+        }
+        return false;
+    }
+
+    // Store both bytes of the NTADR result using the index captured before evaluating its arguments.
+    bool TryStoreNametableWordArray()
+    {
+        if (Instructions == null || _numericValues == null
+            || !_nametableWordArrayIndexes.TryGetValue(Index, out var index)
+            || _numericValues.Inputs[Index] is not { Length: 3 } inputs)
+            return false;
+
+        _nametableWordArrayIndexes.Remove(Index);
+        ushort arrayBase;
+        if (_pendingUshortArrayBase is ushort pending)
+            arrayBase = pending;
+        else if (Instructions[inputs[0]].GetLdlocIndex() is int arrayLocal
+            && Locals.TryGetValue(arrayLocal, out var array) && array.Address is int address)
+            arrayBase = (ushort)address;
+        else
+            throw new TranspileException("stelem.i2: could not resolve the word array.", MethodName);
+
+        int producer = inputs[2];
+        if (_ntadrRuntimeResult && producer == _ntadrRuntimeProducer)
+            EmitLoadNametableAddressIntoAX();
+        // Assignment expressions can save the duplicated result in a word local before stelem.i2.
+        else if (producer + 3 == Index && Instructions[producer + 1].OpCode == ILOpCode.Dup
+            && Instructions[producer + 2].GetStlocIndex() is int assignedLocal
+            && _numericValues.Inputs[producer + 2] is { Length: 1 } assigned
+            && assigned[0] == producer && Locals.TryGetValue(assignedLocal, out var saved)
+            && saved.IsWord && saved.Address is int savedAddress)
+        {
+            Emit(Opcode.LDA, AddressMode.Absolute, (ushort)savedAddress);
+            Emit(Opcode.LDX, AddressMode.Absolute, (ushort)(savedAddress + 1));
+        }
+        else if (!HasFoldedNametableAddressInAX(producer))
+            throw new TranspileException("stelem.i2: nametable address is no longer available.", MethodName);
+
+        if (index.Constant is int constant)
+        {
+            ushort element = (ushort)(arrayBase + constant * 2);
+            Emit(Opcode.STA, AddressMode.Absolute, element);
+            Emit(Opcode.STX, AddressMode.Absolute, (ushort)(element + 1));
+        }
+        else
+        {
+            // Preserve A:X while computing the word-element byte offset in Y.
+            Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
+            Emit(Opcode.STX, AddressMode.ZeroPage, TEMP2);
+            Emit(Opcode.LDA, AddressMode.Absolute, index.Address!.Value);
+            Emit(Opcode.ASL, AddressMode.Accumulator);
+            Emit(Opcode.TAY, AddressMode.Implied);
+            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP);
+            Emit(Opcode.STA, AddressMode.AbsoluteY, arrayBase);
+            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+            Emit(Opcode.STA, AddressMode.AbsoluteY, (ushort)(arrayBase + 1));
+        }
+
+        if (Stack.Count >= 3) { Stack.Pop(); Stack.Pop(); Stack.Pop(); }
+        else Stack.Clear();
+        _accState = AccumulatorState.Empty;
+        _lastLoadedLocalIndex = null;
+        _savedRuntimeToTemp = false;
+        return true;
+    }
+
     /// <summary>
     /// Handles stelem.i2: stores a 16-bit value into a ushort[] array.
     /// IL stack: array_ref, index, value → (empty)
@@ -2306,6 +2434,9 @@ partial class IL2NESWriter
     {
         if (Instructions is null)
             throw new InvalidOperationException("HandleStelemI2 requires Instructions");
+
+        if (TryStoreNametableWordArray())
+            return;
 
         if (Stack.Count >= 3) { Stack.Pop(); Stack.Pop(); Stack.Pop(); }
         else Stack.Clear();
