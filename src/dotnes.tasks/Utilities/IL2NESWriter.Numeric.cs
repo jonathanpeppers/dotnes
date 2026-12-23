@@ -539,7 +539,9 @@ partial class IL2NESWriter
                 {
                     int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 1
                         ? _numericValues.Inputs[Index][0] : -1;
-                    if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant)
+                    if (_ntadrRuntimeResult && producer == _ntadrRuntimeProducer)
+                        EmitLoadNametableAddressIntoAX();
+                    else if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant)
                         Emit(Opcode.LDX, AddressMode.Immediate, (byte)(constant >> 8));
                     else if (!HasFoldedNametableAddressInAX(producer))
                         EmitNumericExtension(SignedNumericType(NumericType(producer)));
