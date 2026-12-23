@@ -656,6 +656,9 @@ partial class IL2NESWriter
         // 16-bit arithmetic: ushort +/- constant
         if (_ushortInAX)
         {
+            // Byte literal loads can track a negative IL constant as its low byte only.
+            if (Instructions != null && Index > 0 && Instructions[Index - 1].GetLdcValue() is < 0 and int signedLiteral)
+                operand = signedLiteral;
             byte lo = (byte)(operand & 0xFF);
             byte hi = (byte)((operand >> 8) & 0xFF);
             if (isAdd)

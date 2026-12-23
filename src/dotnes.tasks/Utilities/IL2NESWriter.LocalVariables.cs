@@ -543,7 +543,7 @@ partial class IL2NESWriter
             // This is actually a local variable
             if (local.IsWord)
             {
-                if (LastLDA || _runtimeValueInA)
+                if (!needSaveUshort && (LastLDA || _runtimeValueInA))
                 {
                     EmitJSR("pusha");
                     _savedConstantViaPusha = true;

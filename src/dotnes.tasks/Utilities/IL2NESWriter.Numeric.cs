@@ -334,6 +334,14 @@ partial class IL2NESWriter
         instruction is { OpCode: ILOpCode.Call, String: nameof(NES.NESLib.NTADR_A)
             or nameof(NES.NESLib.NTADR_B) or nameof(NES.NESLib.NTADR_C) or nameof(NES.NESLib.NTADR_D) };
 
+    // True when the only use of a value is as the left operand of +, -, >>, &, | or ^.
+    bool IsArithmeticLeftOperand(int producer) =>
+        _numericValues != null && !_numericValues.Escapes[producer]
+        && _numericValues.Consumers[producer] is { Count: 1 } consumers
+        && Instructions![consumers[0]].OpCode is ILOpCode.Add or ILOpCode.Sub or ILOpCode.Shr or ILOpCode.Shr_un
+            or ILOpCode.And or ILOpCode.Or or ILOpCode.Xor
+        && _numericValues.Inputs[consumers[0]][0] == producer;
+
     // Detect a folded NTADR result still in A:X through straight-line dup/nop.
     // Setting the word flag in the emitter would change the instruction sequence
     // that the string VRAM buffer call expects.
@@ -398,11 +406,30 @@ partial class IL2NESWriter
     bool EmitVramAddressFromRuntimeWord(byte flag)
     {
         if (Instructions == null || _numericValues?.Inputs[Index] is not { Length: >= 2 } inputs
-            || inputs[0] < 0 || !TryGetVramAddressLoadAddress(inputs[0], out ushort address))
+            || inputs[0] < 0)
             return false;
 
         var block = CurrentBlock!;
-        if (block.Count >= 2
+        if (!TryGetVramAddressLoadAddress(inputs[0], out ushort address))
+        {
+            // The computed address was in A or A:X before the data argument loaded.
+            int data = inputs[1] < 0 ? -1 : Instructions[inputs[1]].Offset;
+            if (data < 0 || Instructions[inputs[0]].GetLdcValue().HasValue
+                || !_numericRuntimeAtILOffset[data])
+                return false;
+            bool isWord = _numericWordAtILOffset[data];
+            // Removing the data loads must expose the still-live address on every path.
+            if (block.Count == _blockCountAtILOffset[data]
+                && (isWord || (NumericType(inputs[0]) == PrimitiveTypeCode.Byte
+                    && !ILBranchTargets.HasEntryAfter(Instructions, inputs[0], Index))))
+            {
+                if (!isWord)
+                    EmitNumericExtension(signed: false);
+                EmitVramAddressFromRegisters(flag);
+                return true;
+            }
+        }
+        else if (block.Count >= 2
             && block[block.Count - 2] is { Opcode: Opcode.LDA, Operand: AbsoluteOperand low }
             && block[block.Count - 1] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand high }
             && low.Address == address && high.Address == address + 1)
@@ -410,8 +437,7 @@ partial class IL2NESWriter
             EmitVramAddressFromLocal(address, flag);
             return true;
         }
-
-        if (block.Count >= 4
+        else if (block.Count >= 4
             && block[block.Count - 4] is { Opcode: Opcode.LDA, Operand: AbsoluteOperand storedLow }
             && block[block.Count - 3] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand storedHigh }
             && storedLow.Address == address && storedHigh.Address == address + 1
@@ -423,7 +449,7 @@ partial class IL2NESWriter
         }
 
         throw new TranspileException(
-            $"The runtime word address at IL_{Instructions[Index].Offset:X4} cannot be preserved for a VRAM buffer call. " +
+            $"The runtime address at IL_{Instructions[Index].Offset:X4} cannot be preserved for a VRAM buffer call. " +
             "Store it in a ushort local before the call.", MethodName);
     }
 
