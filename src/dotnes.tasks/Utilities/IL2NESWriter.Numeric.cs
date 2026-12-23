@@ -367,6 +367,7 @@ partial class IL2NESWriter
         Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
         Emit(Opcode.LDX, AddressMode.ZeroPage, TEMP);
         _ntadrRuntimeResult = false;
+        // Reloading A:X makes both bytes runtime word values for downstream consumers.
         _runtimeValueInA = true;
         _ushortInAX = true;
     }
