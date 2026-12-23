@@ -82,6 +82,92 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
         Assert.Equal(0xFD, cpu.SP);
     }
 
+    [Theory]
+    [InlineData("NTADR_A", 0x20)]
+    [InlineData("NTADR_B", 0x24)]
+    [InlineData("NTADR_C", 0x28)]
+    [InlineData("NTADR_D", 0x2C)]
+    public void RuntimeShortCastKeepsBothNametableBytesInWordConsumers(string intrinsic, byte expectedHigh)
+    {
+        var writes = new List<byte>();
+        ExecuteProgram($$"""
+            byte x = peek(0x6000);
+            x &= 31;
+            State.offset = (short){{intrinsic}}(x, 2);
+            vram_adr((ushort)State.offset);
+            vram_adr((ushort)(short){{intrinsic}}(x, 2));
+            short local = (short){{intrinsic}}(x, 2);
+            vram_adr((ushort)local);
+            vram_adr((ushort)Read(x));
+            test_stop();
+            while (true) ;
+
+            static extern void test_stop();
+            static short Read(byte x) => (short){{intrinsic}}(x, 2);
+            static class State { public static short offset; }
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 1;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        Assert.Equal(new byte[]
+        {
+            expectedHigh, 0x41, expectedHigh, 0x41,
+            expectedHigh, 0x41, expectedHigh, 0x41,
+        }, writes);
+    }
+
+    [Fact]
+    public void FoldedShortCastStillKeepsNametableBytes()
+    {
+        var writes = new List<byte>();
+        ExecuteProgram("""
+            State.offset = (short)NTADR_A(1, 2);
+            vram_adr((ushort)State.offset);
+            test_stop();
+            while (true) ;
+
+            static extern void test_stop();
+            static class State { public static short offset; }
+            """, cpu =>
+            {
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        Assert.Equal(new byte[] { 0x20, 0x41 }, writes);
+    }
+
+    [Fact]
+    public void DirectRuntimeShortCastCanFillVramBuffers()
+    {
+        var cpu = ExecuteProgram("""
+            byte x = peek(0x6000);
+            x &= 31;
+            byte[] buf = new byte[1];
+            buf[0] = (byte)'B';
+            vrambuf_put((ushort)(short)NTADR_A(x, 2), "B");
+            vrambuf_put_vert((ushort)(short)NTADR_A(x, 2), buf, 1);
+            test_stop();
+            while (true) ;
+
+            static extern void test_stop();
+            """, cpu => cpu.Memory[0x6000] = 1);
+
+        Assert.Equal(new byte[] { 0x60, 0x41, 1, (byte)'B', 0xE0, 0x41, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x109]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
     [Fact]
     public void AddingAfterNametableShiftKeepsSoftwareStackBalanced()
     {
