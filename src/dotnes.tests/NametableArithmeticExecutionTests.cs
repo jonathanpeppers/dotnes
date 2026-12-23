@@ -8,6 +8,7 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
     static readonly (string Expression, Func<int, int> Evaluate)[] s_operations =
     [
         ("{0} + 32", a => a + 32),
+        ("{0} + -1", a => a - 1),
         ("{0} + 0x3C0", a => a + 0x3C0),
         ("{0} - 0x42", a => a - 0x42), // borrows from the high byte
         ("{0} >> 1", a => a >> 1),
@@ -79,5 +80,48 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
         Assert.Equal(new byte[] { (byte)(hi | 0x40), lo, 1, (byte)'B', (byte)(hi | 0xC0), lo, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x109]);
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
         Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Fact]
+    public void AddingAfterNametableShiftKeepsSoftwareStackBalanced()
+    {
+        var writes = new List<byte>();
+        var cpu = ExecuteProgram("""
+            byte y = peek(0x6000);
+            vram_adr((ushort)((NTADR_A(1, y) >> 8) + 1));
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 2;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(new byte[] { 0, 0x21 }, writes);
+    }
+
+    [Fact]
+    public void VramBufferWidensByteAddressFromNametableShift()
+    {
+        var cpu = ExecuteProgram("""
+            byte y = peek(0x6000);
+            byte[] buf = new byte[1];
+            buf[0] = (byte)'B';
+            vrambuf_put((byte)(NTADR_A(1, y) >> 8), "B");
+            vrambuf_put_vert((byte)(NTADR_A(1, y) >> 8), buf, 1);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu => cpu.Memory[0x6000] = 2);
+
+        Assert.Equal(new byte[] { 0x40, 0x20, 1, (byte)'B', 0xC0, 0x20, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x109]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 }

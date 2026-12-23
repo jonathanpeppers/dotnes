@@ -412,14 +412,19 @@ partial class IL2NESWriter
         var block = CurrentBlock!;
         if (!TryGetVramAddressLoadAddress(inputs[0], out ushort address))
         {
-            // A computed word, such as NTADR_A(x, 2) + 32, was in A:X before the data argument loaded.
+            // The computed address was in A or A:X before the data argument loaded.
             int data = inputs[1] < 0 ? -1 : Instructions[inputs[1]].Offset;
             if (data < 0 || Instructions[inputs[0]].GetLdcValue().HasValue
-                || !_numericWordAtILOffset[data] || !_numericRuntimeAtILOffset[data])
+                || !_numericRuntimeAtILOffset[data])
                 return false;
-            // The caller removed the data loads, so A:X is intact when nothing else was emitted.
-            if (block.Count == _blockCountAtILOffset[data])
+            bool isWord = _numericWordAtILOffset[data];
+            // Removing the data loads must expose the still-live address on every path.
+            if (block.Count == _blockCountAtILOffset[data]
+                && (isWord || (NumericType(inputs[0]) == PrimitiveTypeCode.Byte
+                    && !ILBranchTargets.HasEntryAfter(Instructions, inputs[0], Index))))
             {
+                if (!isWord)
+                    EmitNumericExtension(signed: false);
                 EmitVramAddressFromRegisters(flag);
                 return true;
             }
@@ -432,8 +437,7 @@ partial class IL2NESWriter
             EmitVramAddressFromLocal(address, flag);
             return true;
         }
-
-        if (block.Count >= 4
+        else if (block.Count >= 4
             && block[block.Count - 4] is { Opcode: Opcode.LDA, Operand: AbsoluteOperand storedLow }
             && block[block.Count - 3] is { Opcode: Opcode.LDX, Operand: AbsoluteOperand storedHigh }
             && storedLow.Address == address && storedHigh.Address == address + 1
@@ -445,7 +449,7 @@ partial class IL2NESWriter
         }
 
         throw new TranspileException(
-            $"The runtime word address at IL_{Instructions[Index].Offset:X4} cannot be preserved for a VRAM buffer call. " +
+            $"The runtime address at IL_{Instructions[Index].Offset:X4} cannot be preserved for a VRAM buffer call. " +
             "Store it in a ushort local before the call.", MethodName);
     }
 

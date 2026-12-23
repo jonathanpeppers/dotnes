@@ -2205,6 +2205,8 @@ partial class IL2NESWriter
                                                 $"Unsupported NTADR x argument pattern: {xLoadInstr.Operand?.GetType().Name}",
                                                 MethodName);
                                         }
+                                        if (_savedConstantViaPusha)
+                                            _savedConstantViaPusha = false;
                                     }
                                     else if (block.Count >= 2)
                                     {
@@ -2341,6 +2343,8 @@ partial class IL2NESWriter
                                                     $"Unsupported NTADR x argument pattern: {xLoadInstr2.Operand?.GetType().Name}",
                                                     MethodName);
                                             }
+                                            if (_savedConstantViaPusha)
+                                                _savedConstantViaPusha = false;
                                         }
                                         else
                                         {
