@@ -24,14 +24,13 @@ Methods declared in `NESLib.cs` that do not yet have a transpiler implementation
 
 | Method | Description |
 |--------|-------------|
-| `rand()` | Random byte 0–255 (alias of `rand8`, but no transpiler mapping yet) |
 | `MSB(ushort)` | Get most significant byte (compile-time only, no 6502 codegen) |
 | `LSB(ushort)` | Get least significant byte (compile-time only, no 6502 codegen) |
 
-> **Note:** `rand8()`, `set_rand()`, `rand16()`, and `srand()` ARE implemented. `rand()` (byte alias) has no transpiler dispatch yet.
+> **Note:** `rand8()`, `set_rand()`, `rand16()`, and `srand()` ARE implemented. `rand()` is an alias of `rand8()` and uses the same routine and seed.
 
 ## Already Implemented (for reference)
 
 These methods have full transpiler support — either a `BuiltInSubroutines` block or special handling in `IL2NESWriter`:
 
-`pal_all`, `pal_bg`, `pal_spr`, `pal_col`, `pal_clear`, `pal_spr_bright`, `pal_bg_bright`, `pal_bright`, `ppu_off`, `ppu_on_all`, `ppu_on_bg`, `ppu_on_spr`, `ppu_mask`, `ppu_wait_nmi`, `ppu_wait_frame`, `ppu_system`, `get_ppu_ctrl_var`, `set_ppu_ctrl_var`, `oam_clear`, `oam_size`, `oam_hide_rest`, `oam_spr`, `oam_meta_spr`, `oam_meta_spr_pal`, `meta_spr_2x2`, `meta_spr_2x2_flip`, `rand8`, `rand16`, `set_rand`, `srand`, `bcd_add`, `scroll`, `split`, `vram_adr`, `vram_put`, `vram_fill`, `vram_read`, `vram_write(byte[])`, `vram_write(string)`, `vram_unrle`, `vram_inc`, `set_vram_update`, `flush_vram_update`, `vrambuf_clear`, `vrambuf_put`, `vrambuf_put_vert`, `vrambuf_end`, `vrambuf_flush`, `bank_spr`, `bank_bg`, `nesclock`, `delay`, `pad_poll`, `pad_trigger`, `pad_state`, `poke`, `peek`, `cli`, `sei`, `waitvsync`, `apu_init`, `start_music`, `music_tick`, `set_music_pulse_table`, `set_music_triangle_table`, `famitone_init`, `sfx_init`, `sfx_play`, `nmi_set_callback`, `irq_set_callback`, `cnrom_set_chr_bank`, `mmc1_write`, `mmc1_set_prg_bank`, `mmc1_set_chr_bank`, `mmc1_set_mirroring`, `mmc3_set_chr_bank`, `NTADR_A`, `NTADR_B`, `NTADR_C`, `NTADR_D`, `oam_off`
+`pal_all`, `pal_bg`, `pal_spr`, `pal_col`, `pal_clear`, `pal_spr_bright`, `pal_bg_bright`, `pal_bright`, `ppu_off`, `ppu_on_all`, `ppu_on_bg`, `ppu_on_spr`, `ppu_mask`, `ppu_wait_nmi`, `ppu_wait_frame`, `ppu_system`, `get_ppu_ctrl_var`, `set_ppu_ctrl_var`, `oam_clear`, `oam_size`, `oam_hide_rest`, `oam_spr`, `oam_meta_spr`, `oam_meta_spr_pal`, `meta_spr_2x2`, `meta_spr_2x2_flip`, `rand`, `rand8`, `rand16`, `set_rand`, `srand`, `bcd_add`, `scroll`, `split`, `vram_adr`, `vram_put`, `vram_fill`, `vram_read`, `vram_write(byte[])`, `vram_write(string)`, `vram_unrle`, `vram_inc`, `set_vram_update`, `flush_vram_update`, `vrambuf_clear`, `vrambuf_put`, `vrambuf_put_vert`, `vrambuf_end`, `vrambuf_flush`, `bank_spr`, `bank_bg`, `nesclock`, `delay`, `pad_poll`, `pad_trigger`, `pad_state`, `poke`, `peek`, `cli`, `sei`, `waitvsync`, `apu_init`, `start_music`, `music_tick`, `set_music_pulse_table`, `set_music_triangle_table`, `famitone_init`, `sfx_init`, `sfx_play`, `nmi_set_callback`, `irq_set_callback`, `cnrom_set_chr_bank`, `mmc1_write`, `mmc1_set_prg_bank`, `mmc1_set_chr_bank`, `mmc1_set_mirroring`, `mmc3_set_chr_bank`, `NTADR_A`, `NTADR_B`, `NTADR_C`, `NTADR_D`, `oam_off`
