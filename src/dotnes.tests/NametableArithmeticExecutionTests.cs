@@ -1,0 +1,83 @@
+using Xunit.Abstractions;
+
+namespace dotnes.tests;
+
+public class NametableArithmeticExecutionTests(ITestOutputHelper output) : ExecutionTests(output)
+{
+    // Expected results are for NTADR_A(1, 2) = $2041; the other nametables add their offset first.
+    static readonly (string Expression, Func<int, int> Evaluate)[] s_operations =
+    [
+        ("{0} + 32", a => a + 32),
+        ("{0} + 0x3C0", a => a + 0x3C0),
+        ("{0} - 0x42", a => a - 0x42), // borrows from the high byte
+        ("{0} >> 1", a => a >> 1),
+        ("{0} >> 8", a => a >> 8),
+        ("{0} >> 10", a => a >> 10),
+        ("{0} | 0x400", a => a | 0x400),
+        ("{0} & 0xFFE0", a => a & 0xFFE0),
+        ("{0} ^ 0x400", a => a ^ 0x400),
+        ("({0} + 32 - 1) | 0x400", a => (a + 32 - 1) | 0x400),
+        ("{0} + y", a => a + 0xF0), // carries into the high byte
+        ("{0} - y", a => a - 0xF0),
+        ("{0} | y", a => a | 0xF0),
+        ("{0} + w", a => a + 0x123),
+        ("{0} - w", a => a - 0x123),
+        ("{0}", a => a), // control
+    ];
+
+    public static TheoryData<string, int> Cases()
+    {
+        var data = new TheoryData<string, int>();
+        foreach (var (expression, evaluate) in s_operations)
+            for (int table = 0; table < 4; table++)
+                foreach (string coordinates in new[] { "1, 2", "x, 2", "1, z" })
+                    data.Add(string.Format(expression, $"NTADR_{"ABCD"[table]}({coordinates})"), evaluate(0x2041 + table * 0x400));
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void ArithmeticOnNametableAddressKeepsBothBytes(string expression, int expected)
+    {
+        var writes = new List<byte>();
+        var cpu = ExecuteProgram($$"""
+            byte x = peek(0x6000);
+            x &= 31;
+            // The runtime branches keep the locals real.
+            byte y = 0xF0, z = 2;
+            ushort w = 0x123, local = NTADR_A(x, 2);
+            if (peek(0x6001) != 0) { y = 0; z = 0; w = 0; local = 0; }
+            byte[] buf = new byte[1];
+            buf[0] = (byte)'B';
+            vram_adr((ushort)({{expression}}));
+            ushort address = (ushort)({{expression}});
+            if (peek(0x6001) != 0) address = 0;
+            vram_adr(address);
+            vram_adr((ushort)(local + 32)); // control: arithmetic through a local
+            poke(0x6100, (byte)({{expression}}));
+            vrambuf_put((ushort)({{expression}}), "B");
+            vrambuf_put_vert((ushort)({{expression}}), buf, 1);
+            poke(0x6101, y);
+            poke(0x6102, (byte)w);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 1;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        byte hi = (byte)(expected >> 8), lo = (byte)expected;
+        Assert.Equal(new byte[] { hi, lo, hi, lo, 0x20, 0x61 }, writes);
+        Assert.Equal(lo, cpu.Memory[0x6100]);
+        Assert.Equal(new byte[] { (byte)(hi | 0x40), lo, 1, (byte)'B', (byte)(hi | 0xC0), lo, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x109]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+}

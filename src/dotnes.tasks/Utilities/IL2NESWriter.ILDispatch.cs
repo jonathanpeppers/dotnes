@@ -2435,6 +2435,18 @@ partial class IL2NESWriter
                                 _runtimeValueInA = false;
                                 _ntadrRuntimeResult = true;
                             }
+                            if (IsArithmeticLeftOperand(Index))
+                            {
+                                // Both forms leave the address in A:X. Expose it as an ordinary word, like a
+                                // ushort-returning call, so stloc cannot reuse the TEMP2/TEMP copy afterwards.
+                                Stack.Pop();
+                                Stack.Push(0); // the operators treat a nonzero entry as a constant operand
+                                _runtimeValueInA = true;
+                                _ushortInAX = true;
+                                LastLDA = false; // a runtime right operand must not push A as a constant
+                                _verifiedWordResults.Add(Index); // lets a byte operand carry into X
+                                _ntadrRuntimeResult = false;
+                            }
                             argsAlreadyPopped = true;
                         }
                         break;
