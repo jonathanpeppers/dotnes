@@ -34,12 +34,12 @@ while (true)
     PAD pad = pad_poll(0);
 
     // Play sounds when buttons pushed
-    if ((pad & PAD.A) != 0)
+    if (pad_pressed(pad, PAD.A))
         sfx_play(0, 0);
-    if ((pad & PAD.B) != 0)
+    if (pad_pressed(pad, PAD.B))
         sfx_play(1, 1);
-    if ((pad & PAD.LEFT) != 0)
+    if (pad_pressed(pad, PAD.LEFT))
         sfx_play(2, 2);
-    if ((pad & PAD.RIGHT) != 0)
+    if (pad_pressed(pad, PAD.RIGHT))
         sfx_play(3, 3);
 }
