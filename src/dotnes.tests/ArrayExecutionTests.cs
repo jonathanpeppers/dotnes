@@ -211,6 +211,81 @@ public class ArrayExecutionTests(ITestOutputHelper output) : ExecutionTests(outp
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void NametableAddressStoredInStaticFieldWordArray(bool runtimeIndex, bool runtimeCoordinates)
+    {
+        string index = runtimeIndex ? "index" : "1";
+        var writes = new List<byte>();
+        var cpu = ExecuteProgram($$"""
+            byte index = peek(0x6000);
+            index &= 1;
+            byte column = peek(0x6001);
+            column &= 31;
+            State.rows[0] = 0x1234;
+            State.rows[{{index}}] = NTADR_A({{(runtimeCoordinates ? "column" : "1")}}, 2);
+            // Read back with constant indexes; this test covers the NTADR store.
+            vram_adr(State.rows[1]);
+            vram_adr(State.rows[0]);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            static class State { public static ushort[] rows = new ushort[2]; }
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 1;
+                cpu.Memory[0x6001] = 1;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+        Assert.Equal(new byte[] { 0x20, 0x41, 0x12, 0x34 }, writes);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void NametableWordArrayAssignmentThroughWordStaticFieldPreservesValue(bool runtimeIndex, bool runtimeCoordinates)
+    {
+        string index = runtimeIndex ? "index" : "1";
+        var writes = new List<byte>();
+        var cpu = ExecuteProgram($$"""
+            byte index = peek(0x6000);
+            index &= 1;
+            byte column = peek(0x6001);
+            column &= 31;
+            ushort[] rows = new ushort[2];
+            rows[{{index}}] = State.address = NTADR_A({{(runtimeCoordinates ? "column" : "1")}}, 2);
+            vram_adr(rows[{{index}}]);
+            vram_adr(State.address);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            static class State { public static ushort address; }
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 1;
+                cpu.Memory[0x6001] = 1;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+        Assert.Equal(new byte[] { 0x20, 0x41, 0x20, 0x41 }, writes);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
     [Fact]
     public void NametableWordArrayStoreWorksOnRepeatedLoopIterations()
     {

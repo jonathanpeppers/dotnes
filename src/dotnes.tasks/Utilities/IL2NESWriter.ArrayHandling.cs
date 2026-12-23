@@ -2315,7 +2315,9 @@ partial class IL2NESWriter
             var index = Instructions[inputs[1]];
             int? indexConstant = index.GetLdcValue();
             int? indexLocal = index.GetLdlocIndex();
-            if ((array.OpCode != ILOpCode.Newarr && array.GetLdlocIndex() == null)
+            bool staticArray = array.OpCode == ILOpCode.Ldsfld
+                && TryResolveArrayLocal(array) is { Address: not null, ArrayParameterIndex: null };
+            if ((array.OpCode != ILOpCode.Newarr && array.GetLdlocIndex() == null && !staticArray)
                 || (indexConstant == null && indexLocal == null))
                 continue;
             // Only defer when the same producers reach the store without a control-flow merge.
@@ -2330,6 +2332,13 @@ partial class IL2NESWriter
             {
                 // Preserve the IL stack entry without emitting an unused array-reference load.
                 Stack.Push(Locals[arrayLocal].Value);
+                previous = instruction.OpCode;
+                return true;
+            }
+            if (Index == inputs[0] && staticArray)
+            {
+                // The store resolves the field's base address, so the reference load is unused.
+                Stack.Push(0);
                 previous = instruction.OpCode;
                 return true;
             }
@@ -2372,8 +2381,7 @@ partial class IL2NESWriter
         ushort arrayBase;
         if (_pendingUshortArrayBase is ushort pending)
             arrayBase = pending;
-        else if (Instructions[inputs[0]].GetLdlocIndex() is int arrayLocal
-            && Locals.TryGetValue(arrayLocal, out var array) && array.Address is int address)
+        else if (TryResolveArrayLocal(Instructions[inputs[0]]) is { Address: int address, ArrayParameterIndex: null })
             arrayBase = (ushort)address;
         else
             throw new TranspileException("stelem.i2: could not resolve the word array.", MethodName);
@@ -2381,14 +2389,12 @@ partial class IL2NESWriter
         int producer = inputs[2];
         if (_ntadrRuntimeResult && producer == _ntadrRuntimeProducer)
             EmitLoadNametableAddressIntoAX();
-        // Assignment expressions can save the duplicated result in a word local before stelem.i2.
+        // Assignment expressions can save the duplicated result in a word local or static field before stelem.i2.
         else if (producer + 3 == Index && Instructions[producer + 1].OpCode == ILOpCode.Dup
-            && Instructions[producer + 2].GetStlocIndex() is int assignedLocal
-            && _numericValues.Inputs[producer + 2] is { Length: 1 } assigned
-            && assigned[0] == producer && Locals.TryGetValue(assignedLocal, out var saved)
-            && saved.IsWord && saved.Address is int savedAddress)
+            && _numericValues.Inputs[producer + 2] is { Length: 1 } assigned && assigned[0] == producer
+            && GetAssignedWordAddress(Instructions[producer + 2]) is ushort savedAddress)
         {
-            Emit(Opcode.LDA, AddressMode.Absolute, (ushort)savedAddress);
+            Emit(Opcode.LDA, AddressMode.Absolute, savedAddress);
             Emit(Opcode.LDX, AddressMode.Absolute, (ushort)(savedAddress + 1));
         }
         else if (!HasFoldedNametableAddressInAX(producer))
@@ -2420,6 +2426,18 @@ partial class IL2NESWriter
         _lastLoadedLocalIndex = null;
         _savedRuntimeToTemp = false;
         return true;
+    }
+
+    // Address of the word local or word static field an assignment expression stores into.
+    ushort? GetAssignedWordAddress(ILInstruction store)
+    {
+        if (store.GetStlocIndex() is int local)
+            return Locals.TryGetValue(local, out var saved) && saved.IsWord && saved.Address is int address
+                ? (ushort)address : null;
+        if (store.OpCode == ILOpCode.Stsfld && store.String is string field
+            && Variables.WordStaticFields.Contains(field))
+            return GetOrAllocateStaticField(field);
+        return null;
     }
 
     /// <summary>
