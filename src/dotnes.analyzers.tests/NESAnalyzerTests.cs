@@ -315,7 +315,9 @@ public class NESAnalyzerTests
     [Theory]
     [InlineData("Concat(a, \" world\")")]
     [InlineData("Format(\"value: {0}\", a)")]
-    public async Task NES003_ImportedStringHelper_Diagnostic(string call)
+    [InlineData("@Concat(a, \" world\")")]
+    [InlineData("string.@Concat(a, \" world\")")]
+    public async Task NES003_StringHelperByAnyName_Diagnostic(string call)
     {
         var test = $$"""
             using static System.String;

@@ -213,8 +213,8 @@ public class NESAnalyzer : DiagnosticAnalyzer
         // An unqualified name is a call imported through a using static directive, or a local method.
         var memberName = invocation.Expression switch
         {
-            MemberAccessExpressionSyntax memberAccess => memberAccess.Name.Identifier.Text,
-            SimpleNameSyntax simpleName => simpleName.Identifier.Text,
+            MemberAccessExpressionSyntax memberAccess => memberAccess.Name.Identifier.ValueText,
+            SimpleNameSyntax simpleName => simpleName.Identifier.ValueText,
             _ => null,
         };
         if (memberName is not ("Format" or "Concat" or "Invariant"))
