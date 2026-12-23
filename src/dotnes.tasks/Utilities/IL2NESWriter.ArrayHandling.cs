@@ -2294,8 +2294,8 @@ partial class IL2NESWriter
         _ushortInAX = true;
     }
 
-    // Keyed by stelem.i2 instruction index; variable indexes are captured in a local slot.
-    readonly Dictionary<int, (int? Constant, ushort? Address)> _nametableWordArrayIndexes = new();
+    // Keyed by stelem.i2 instruction index; a null constant means the index byte was pushed on the hardware stack.
+    readonly Dictionary<int, int?> _nametableWordArrayIndexes = new();
 
     // Defer array and index loads so they cannot be mistaken for NTADR arguments or leak onto the cc65 stack.
     bool TryDeferNametableWordArrayOperand(ILInstruction instruction)
@@ -2320,9 +2320,10 @@ partial class IL2NESWriter
             if ((array.OpCode != ILOpCode.Newarr && array.GetLdlocIndex() == null && !staticArray)
                 || (indexConstant == null && indexLocal == null))
                 continue;
-            // Only defer when the same producers reach the store without a control-flow merge.
+            // The array and index must be loaded back to back; merges inside the NTADR arguments
+            // are fine because the dataflow inputs prove these producers reach the store.
             bool straightLine = true;
-            for (int i = inputs[0] + 1; i <= store; i++)
+            for (int i = inputs[0] + 1; i <= inputs[1]; i++)
                 if (_numericValues.Predecessors[i].Any(p => p != i - 1))
                     straightLine = false;
             if (!straightLine)
@@ -2345,21 +2346,20 @@ partial class IL2NESWriter
             if (Index != inputs[1])
                 continue;
 
-            ushort? address = null;
             if (indexLocal is int localIndex)
             {
                 if (!Locals.TryGetValue(localIndex, out var indexValue) || indexValue.Address is not int localAddress)
                     throw new TranspileException("stelem.i2: variable index requires a local variable.", MethodName);
-                // Evaluate the index before the NTADR arguments can change it.
-                address = (ushort)(local + LocalCount++);
+                // Evaluate the index before the NTADR arguments can change it. The hardware stack
+                // needs no frame slot, so callees in the arguments cannot overwrite it.
                 Emit(Opcode.LDA, AddressMode.Absolute, (ushort)localAddress);
-                Emit(Opcode.STA, AddressMode.Absolute, address.Value);
+                Emit(Opcode.PHA, AddressMode.Implied);
                 Stack.Push(indexValue.Value);
             }
             else
                 Stack.Push(indexConstant!.Value);
 
-            _nametableWordArrayIndexes[store] = (indexConstant, address);
+            _nametableWordArrayIndexes[store] = indexConstant;
             _accState = AccumulatorState.Empty;
             _savedRuntimeToTemp = false;
             _lastLoadedLocalIndex = null;
@@ -2389,10 +2389,8 @@ partial class IL2NESWriter
         int producer = inputs[2];
         if (_ntadrRuntimeResult && producer == _ntadrRuntimeProducer)
             EmitLoadNametableAddressIntoAX();
-        // Assignment expressions can save the duplicated result in a word local or static field before stelem.i2.
-        else if (producer + 3 == Index && Instructions[producer + 1].OpCode == ILOpCode.Dup
-            && _numericValues.Inputs[producer + 2] is { Length: 1 } assigned && assigned[0] == producer
-            && GetAssignedWordAddress(Instructions[producer + 2]) is ushort savedAddress)
+        // Assignment expressions can save the duplicated result in word locals or static fields before stelem.i2.
+        else if (GetLastAssignedWordAddress(producer) is ushort savedAddress)
         {
             Emit(Opcode.LDA, AddressMode.Absolute, savedAddress);
             Emit(Opcode.LDX, AddressMode.Absolute, (ushort)(savedAddress + 1));
@@ -2400,7 +2398,7 @@ partial class IL2NESWriter
         else if (!HasFoldedNametableAddressInAX(producer))
             throw new TranspileException("stelem.i2: nametable address is no longer available.", MethodName);
 
-        if (index.Constant is int constant)
+        if (index is int constant)
         {
             ushort element = (ushort)(arrayBase + constant * 2);
             Emit(Opcode.STA, AddressMode.Absolute, element);
@@ -2408,16 +2406,22 @@ partial class IL2NESWriter
         }
         else
         {
-            // Preserve A:X while computing the word-element byte offset in Y.
+            // Preserve A:X while computing the word-element byte offset in Y. Offsets of 256+
+            // set carry after ASL, so those elements are addressed from base+256.
             Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
             Emit(Opcode.STX, AddressMode.ZeroPage, TEMP2);
-            Emit(Opcode.LDA, AddressMode.Absolute, index.Address!.Value);
+            Emit(Opcode.PLA, AddressMode.Implied);
             Emit(Opcode.ASL, AddressMode.Accumulator);
             Emit(Opcode.TAY, AddressMode.Implied);
             Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP);
+            Emit(Opcode.BCS, AddressMode.Relative, 10);           // skip low-page stores + BCC
             Emit(Opcode.STA, AddressMode.AbsoluteY, arrayBase);
             Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
             Emit(Opcode.STA, AddressMode.AbsoluteY, (ushort)(arrayBase + 1));
+            Emit(Opcode.BCC, AddressMode.Relative, 8);            // carry is still clear
+            Emit(Opcode.STA, AddressMode.AbsoluteY, (ushort)(arrayBase + 0x100));
+            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+            Emit(Opcode.STA, AddressMode.AbsoluteY, (ushort)(arrayBase + 0x101));
         }
 
         if (Stack.Count >= 3) { Stack.Pop(); Stack.Pop(); Stack.Pop(); }
@@ -2426,6 +2430,21 @@ partial class IL2NESWriter
         _lastLoadedLocalIndex = null;
         _savedRuntimeToTemp = false;
         return true;
+    }
+
+    // Last word local or static field written by a `dup; store` chain that ends at this stelem.i2.
+    ushort? GetLastAssignedWordAddress(int producer)
+    {
+        ushort? saved = null;
+        int i = producer + 1;
+        for (; i + 1 < Index && Instructions![i].OpCode == ILOpCode.Dup; i += 2)
+        {
+            if (_numericValues!.Inputs[i + 1] is not { Length: 1 } assigned || assigned[0] != producer
+                || GetAssignedWordAddress(Instructions[i + 1]) is not ushort address)
+                return null;
+            saved = address;
+        }
+        return i == Index ? saved : null;
     }
 
     // Address of the word local or word static field an assignment expression stores into.

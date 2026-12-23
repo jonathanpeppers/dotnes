@@ -1304,6 +1304,7 @@ partial class IL2NESWriter
 
     public void Write(ILInstruction instruction, int operand)
     {
+        if (TryDeferNametableWordArrayOperand(instruction)) return;
         if (TryStoreArrayAlias(instruction)) return;
         BeginVariableShiftCount();
         _ldlocByteArrayLabel = null;
@@ -1988,6 +1989,8 @@ partial class IL2NESWriter
 
     public void Write(ILInstruction instruction, string operand)
     {
+        if (TryDeferNametableWordArrayOperand(instruction))
+            return;
         if (TryStoreArrayAlias(instruction))
             return;
         BeginVariableShiftCount();
