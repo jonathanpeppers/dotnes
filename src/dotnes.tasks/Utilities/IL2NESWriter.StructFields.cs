@@ -26,22 +26,39 @@ partial class IL2NESWriter
         bool isWord = Variables.WordStaticFields.Contains(fieldName);
         if (Stack.Count > 0) Stack.Pop();
 
+        AccumulatorState remainingAccumulatorState = AccumulatorState.Empty;
         if (isWord)
         {
-            if (!_ushortInAX && _numericValues != null && _numericValues.Inputs[Index].Length == 1
-                && SignedNumericType(NumericType(_numericValues.Inputs[Index][0])))
+            int valueProducer = _numericValues?.Inputs[Index] is { Length: 1 } inputs ? inputs[0] : -1;
+
+            // Runtime NTADR keeps its low and high bytes in scratch; folded NTADR already has them in A:X.
+            bool isRuntimeNametableAddress = _ntadrRuntimeResult && valueProducer >= 0 && IsNametableAddressCall(Instructions![valueProducer]);
+            if (isRuntimeNametableAddress)
             {
-                if (Instructions![_numericValues.Inputs[Index][0]].GetLdcValue() is int constant)
+                EmitLoadNametableAddressIntoAX();
+            }
+
+            bool isNametableAddressInAX = isRuntimeNametableAddress || HasFoldedNametableAddressInAX(valueProducer);
+
+            if (!isNametableAddressInAX && !_ushortInAX && SignedNumericType(NumericType(valueProducer)))
+            {
+                if (Instructions![valueProducer].GetLdcValue() is int constant)
                     Emit(Opcode.LDX, AddressMode.Immediate, (byte)(constant >> 8));
                 else
                     EmitNumericExtension(signed: true);
                 _ushortInAX = true;
             }
-            if (_ushortInAX)
+            if (isNametableAddressInAX || _ushortInAX)
             {
                 // 16-bit value in A:X — store both bytes
                 Emit(Opcode.STA, AddressMode.Absolute, addr);
                 Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
+
+                // A duplicated assignment value is still in A:X after STA/STX.
+                if (isNametableAddressInAX && _numericValues?.Outputs[Index] is { Length: > 0 } outputs && outputs[outputs.Length - 1] == valueProducer)
+                {
+                    remainingAccumulatorState = isRuntimeNametableAddress ? AccumulatorState.RuntimeUshort : AccumulatorState.Ushort;
+                }
             }
             else if (_runtimeValueInA)
             {
@@ -83,9 +100,7 @@ partial class IL2NESWriter
                 Emit(Opcode.STA, AddressMode.Absolute, addr);
             }
         }
-        _runtimeValueInA = false;
-        _ushortInAX = false;
-        _immediateInA = null;
+        _accState = remainingAccumulatorState;
         _pokeLastValue = null;
     }
 

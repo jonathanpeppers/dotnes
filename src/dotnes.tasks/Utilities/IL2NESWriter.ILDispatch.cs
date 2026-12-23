@@ -40,6 +40,7 @@ partial class IL2NESWriter
 
     public void Write(ILInstruction instruction)
     {
+        if (TryDeferNametableWordArrayOperand(instruction)) return;
         if (TryStoreArrayAlias(instruction)) return;
         BeginVariableShiftCount();
         if (TryNumericDivision(instruction) || TryUnsignedWordDivision(instruction) || TryNumericLeftShift(instruction)
@@ -1303,6 +1304,7 @@ partial class IL2NESWriter
 
     public void Write(ILInstruction instruction, int operand)
     {
+        if (TryDeferNametableWordArrayOperand(instruction)) return;
         if (TryStoreArrayAlias(instruction)) return;
         BeginVariableShiftCount();
         _ldlocByteArrayLabel = null;
@@ -1987,6 +1989,8 @@ partial class IL2NESWriter
 
     public void Write(ILInstruction instruction, string operand)
     {
+        if (TryDeferNametableWordArrayOperand(instruction))
+            return;
         if (TryStoreArrayAlias(instruction))
             return;
         BeginVariableShiftCount();
@@ -2054,7 +2058,14 @@ partial class IL2NESWriter
                             // runtime x load and the y constant was skipped by WriteLdc(byte) because
                             // _runtimeValueInA was true. That case must go through the xFromFlag path below.
                             var lastInstr = block[block.Count - 1];
-                            bool yIsRuntime = lastInstr.Opcode == Opcode.LDA && (
+                            // A deferred literal y leaves the runtime x in A, regardless of earlier loads.
+                            bool yIsDeferredConstant = _runtimeValueInA && Instructions != null
+                                && _numericValues?.Inputs[Index] is { Length: 2 } inputs
+                                && inputs[1] == Index - 1 && inputs[1] >= 0
+                                && Instructions[inputs[1]].GetLdcValue() != null
+                                && _blockCountAtILOffset.TryGetValue(Instructions[inputs[1]].Offset, out int beforeY)
+                                && beforeY == block.Count;
+                            bool yIsRuntime = !yIsDeferredConstant && lastInstr.Opcode == Opcode.LDA && (
                                 lastInstr.Mode == AddressMode.Absolute
                                 || ((lastInstr.Mode == AddressMode.AbsoluteX || lastInstr.Mode == AddressMode.AbsoluteY)
                                     && HasSeparateXLoadBefore(block, block.Count - 1)));
@@ -2063,7 +2074,7 @@ partial class IL2NESWriter
                             // _runtimeValueInA is true AND there's a JSR pusha in the block
                             // (meaning x was pusha'd, and the expression result in A is y)
                             bool yIsExpression = false;
-                            if (!yIsRuntime && _runtimeValueInA)
+                            if (!yIsDeferredConstant && !yIsRuntime && _runtimeValueInA)
                             {
                                 for (int bi = block.Count - 1; bi >= 0; bi--)
                                 {
@@ -3311,9 +3322,9 @@ partial class IL2NESWriter
                                         Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
                                     }
                                 }
-                                else if (GetVramAddressLocal() is ushort addressLocal)
+                                else if (GetVramAddressStorage() is ushort addressStorage)
                                 {
-                                    EmitVramAddressFromLocal(addressLocal, isVertical ? NT_UPD_VERT : (byte)0);
+                                    EmitVramAddressFromStorage(addressStorage, isVertical ? NT_UPD_VERT : (byte)0);
                                 }
                                 else if (!EmitVramAddressFromRuntimeWord(isVertical ? NT_UPD_VERT : (byte)0))
                                 {
@@ -3364,9 +3375,9 @@ partial class IL2NESWriter
                                 else
                                 {
                                     RemoveLastInstructions(5); // Ldstr pointer and length
-                                    if (GetVramAddressLocal() is ushort addressLocal)
+                                    if (GetVramAddressStorage() is ushort addressStorage)
                                     {
-                                        EmitVramAddressFromLocal(addressLocal, NT_UPD_HORZ);
+                                        EmitVramAddressFromStorage(addressStorage, NT_UPD_HORZ);
                                     }
                                     else if (!EmitVramAddressFromRuntimeWord(NT_UPD_HORZ))
                                     {
