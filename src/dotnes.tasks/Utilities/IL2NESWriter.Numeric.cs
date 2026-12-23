@@ -367,6 +367,8 @@ partial class IL2NESWriter
         Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
         Emit(Opcode.LDX, AddressMode.ZeroPage, TEMP);
         _ntadrRuntimeResult = false;
+        _runtimeValueInA = true;
+        _ushortInAX = true;
     }
 
     // A non-local word assignment can leave its high-byte STX at the tail;
