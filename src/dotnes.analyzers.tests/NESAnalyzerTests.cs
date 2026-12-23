@@ -312,6 +312,38 @@ public class NESAnalyzerTests
             Diagnostic(NESAnalyzer.NES003).WithLocation(0));
     }
 
+    [Theory]
+    [InlineData("Concat(a, \" world\")")]
+    [InlineData("Format(\"value: {0}\", a)")]
+    public async Task NES003_ImportedStringHelper_Diagnostic(string call)
+    {
+        var test = $$"""
+            using static System.String;
+
+            string a = "hello";
+            string b = {|#0:{{call}}|};
+            while (true) ;
+            """;
+
+        var expected = Diagnostic(NESAnalyzer.NES003).WithLocation(0);
+        await VerifyAsync(test, expected);
+    }
+
+    [Fact]
+    public async Task NES003_UserMethodNamedLikeStringHelper_NoDiagnostic()
+    {
+        var test = """
+            byte a = Concat(1, 2);
+            byte b = Format(a);
+            while (true) ;
+
+            static byte Concat(byte x, byte y) => (byte)(x | y);
+            static byte Format(byte x) => x;
+            """;
+
+        await VerifyAsync(test);
+    }
+
     [Fact]
     public async Task NES003_RegularMethodCall_NoDiagnostic()
     {
