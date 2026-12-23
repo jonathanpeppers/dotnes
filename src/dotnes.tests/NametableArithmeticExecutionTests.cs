@@ -149,13 +149,14 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
     }
 
     [Fact]
-    public void DirectRuntimeShortCastCanFillVerticalVramBuffer()
+    public void DirectRuntimeShortCastCanFillVramBuffers()
     {
         var cpu = ExecuteProgram("""
             byte x = peek(0x6000);
             x &= 31;
             byte[] buf = new byte[1];
             buf[0] = (byte)'B';
+            vrambuf_put((ushort)(short)NTADR_A(x, 2), "B");
             vrambuf_put_vert((ushort)(short)NTADR_A(x, 2), buf, 1);
             test_stop();
             while (true) ;
@@ -163,7 +164,7 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
             static extern void test_stop();
             """, cpu => cpu.Memory[0x6000] = 1);
 
-        Assert.Equal(new byte[] { 0xE0, 0x41, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(new byte[] { 0x60, 0x41, 1, (byte)'B', 0xE0, 0x41, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x109]);
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
     }
 
