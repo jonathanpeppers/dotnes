@@ -210,10 +210,13 @@ public class NESAnalyzer : DiagnosticAnalyzer
         var invocation = (InvocationExpressionSyntax)context.Node;
 
         // Cheap syntax pre-filter: only consider calls where the member name is one we care about.
-        if (invocation.Expression is not MemberAccessExpressionSyntax memberAccess)
-            return;
-
-        var memberName = memberAccess.Name.Identifier.Text;
+        // An unqualified name is a call imported through a using static directive, or a local method.
+        var memberName = invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax memberAccess => memberAccess.Name.Identifier.ValueText,
+            SimpleNameSyntax simpleName => simpleName.Identifier.ValueText,
+            _ => null,
+        };
         if (memberName is not ("Format" or "Concat" or "Invariant"))
             return;
 
@@ -239,9 +242,9 @@ public class NESAnalyzer : DiagnosticAnalyzer
 
         // FormattableString.Invariant(...)
         // Skip when the argument is an interpolated string — AnalyzeInterpolatedString already covers it.
-        if (containingType.Name == "FormattableString" &&
-            containingType.ContainingNamespace?.ToDisplayString() == "System" &&
-            method.Name == "Invariant")
+        if (method.Name == "Invariant" &&
+            SymbolEqualityComparer.Default.Equals(containingType,
+                context.SemanticModel.Compilation.GetTypeByMetadataName("System.FormattableString")))
         {
             var hasInterpolatedArg = invocation.ArgumentList.Arguments
                 .Any(a => a.Expression is InterpolatedStringExpressionSyntax);

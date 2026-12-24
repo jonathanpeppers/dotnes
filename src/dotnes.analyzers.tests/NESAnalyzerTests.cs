@@ -312,6 +312,66 @@ public class NESAnalyzerTests
             Diagnostic(NESAnalyzer.NES003).WithLocation(0));
     }
 
+    [Theory]
+    [InlineData("Concat(a, \" world\")")]
+    [InlineData("Format(\"value: {0}\", a)")]
+    [InlineData("@Concat(a, \" world\")")]
+    [InlineData("string.@Concat(a, \" world\")")]
+    public async Task NES003_StringHelperByAnyName_Diagnostic(string call)
+    {
+        var test = $$"""
+            using static System.String;
+
+            string a = "hello";
+            string b = {|#0:{{call}}|};
+            while (true) ;
+            """;
+
+        var expected = Diagnostic(NESAnalyzer.NES003).WithLocation(0);
+        await VerifyAsync(test, expected);
+    }
+
+    [Fact]
+    public async Task NES003_UserMethodNamedLikeStringHelper_NoDiagnostic()
+    {
+        var test = """
+            byte a = Concat(1, 2);
+            byte b = Format(a);
+            while (true) ;
+
+            static byte Concat(byte x, byte y) => (byte)(x | y);
+            static byte Format(byte x) => x;
+            """;
+
+        await VerifyAsync(test);
+    }
+
+    [Theory]
+    [InlineData("Invariant(1)")]
+    [InlineData("System.GameHelpers.FormattableString.Invariant(1)")]
+    public async Task NES003_UserTypeNamedFormattableString_NoDiagnostic(string call)
+    {
+        var test = $$"""
+            using static System.GameHelpers.FormattableString;
+
+            byte a = {{call}};
+            while (true) ;
+
+            namespace System
+            {
+                static class GameHelpers
+                {
+                    public static class FormattableString
+                    {
+                        public static byte Invariant(byte x) => x;
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(test);
+    }
+
     [Fact]
     public async Task NES003_RegularMethodCall_NoDiagnostic()
     {
