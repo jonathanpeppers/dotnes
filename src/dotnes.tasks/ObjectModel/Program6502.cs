@@ -972,8 +972,17 @@ public class Program6502
             action(BuiltInSubroutines.PadState());
         if (usedMethods.Contains("oam_spr"))
             action(BuiltInSubroutines.OamSpr());
-        if (usedMethods.Contains("rand8"))
-            action(BuiltInSubroutines.Rand8());
+        if (usedMethods.Contains("rand8") || usedMethods.Contains("rand"))
+        {
+            // rand() is another name for rand8(). Only the names the program uses become labels,
+            // so a user method can still have the other one.
+            var rand8 = BuiltInSubroutines.Rand8();
+            if (!usedMethods.Contains("rand8"))
+                rand8.Label = "rand";
+            else if (usedMethods.Contains("rand"))
+                rand8.AdditionalLabels = ["rand"];
+            action(rand8);
+        }
         if (usedMethods.Contains("rand8") || usedMethods.Contains("set_rand"))
             action(BuiltInSubroutines.SetRand());
         if (usedMethods.Contains("srand"))
