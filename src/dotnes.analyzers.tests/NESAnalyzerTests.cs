@@ -346,6 +346,32 @@ public class NESAnalyzerTests
         await VerifyAsync(test);
     }
 
+    [Theory]
+    [InlineData("Invariant(1)")]
+    [InlineData("System.GameHelpers.FormattableString.Invariant(1)")]
+    public async Task NES003_UserTypeNamedFormattableString_NoDiagnostic(string call)
+    {
+        var test = $$"""
+            using static System.GameHelpers.FormattableString;
+
+            byte a = {{call}};
+            while (true) ;
+
+            namespace System
+            {
+                static class GameHelpers
+                {
+                    public static class FormattableString
+                    {
+                        public static byte Invariant(byte x) => x;
+                    }
+                }
+            }
+            """;
+
+        await VerifyAsync(test);
+    }
+
     [Fact]
     public async Task NES003_RegularMethodCall_NoDiagnostic()
     {

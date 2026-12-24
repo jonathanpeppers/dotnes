@@ -242,9 +242,9 @@ public class NESAnalyzer : DiagnosticAnalyzer
 
         // FormattableString.Invariant(...)
         // Skip when the argument is an interpolated string — AnalyzeInterpolatedString already covers it.
-        if (containingType.Name == "FormattableString" &&
-            containingType.ContainingNamespace?.ToDisplayString() == "System" &&
-            method.Name == "Invariant")
+        if (method.Name == "Invariant" &&
+            SymbolEqualityComparer.Default.Equals(containingType,
+                context.SemanticModel.Compilation.GetTypeByMetadataName("System.FormattableString")))
         {
             var hasInterpolatedArg = invocation.ArgumentList.Arguments
                 .Any(a => a.Expression is InterpolatedStringExpressionSyntax);
