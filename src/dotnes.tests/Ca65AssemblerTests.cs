@@ -666,4 +666,87 @@ _test:
         // First byte should be 0x01 (1 song)
         Assert.Equal(0x01, block.RawData![0]);
     }
+
+    #region Directive Validation
+
+    [Theory]
+    [InlineData(".align 256", ".align")]
+    [InlineData(".bytes $01", ".bytes")]
+    [InlineData(".segments \"CODE\"", ".segments")]
+    [InlineData(".exportzp foo", ".exportzp")]
+    [InlineData(".ifdef FOO", ".ifdef")]
+    [InlineData(".elseif 1", ".elseif")]
+    public void Assemble_UnsupportedDirective_ThrowsWithDirectiveAndLineNumber(string directiveLine, string expectedDirective)
+    {
+        var asm = new Ca65Assembler();
+        var source = $@".segment ""CODE""
+test:
+    {directiveLine}
+    rts
+";
+        var ex = Assert.Throws<NotSupportedException>(() => asm.Assemble(source));
+        Assert.Contains(expectedDirective, ex.Message);
+        Assert.Contains("3", ex.Message);
+    }
+
+    [Fact]
+    public void Assemble_UnsupportedDirectiveAfterLabel_ReportsSourceLine()
+    {
+        var asm = new Ca65Assembler();
+        var source = @".segment ""CODE""
+test: .align 256
+    rts
+";
+        var ex = Assert.Throws<NotSupportedException>(() => asm.Assemble(source));
+        Assert.Contains(".align", ex.Message);
+        Assert.Contains("2", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(@"
+.segment ""CODE""
+test:
+.if(0)
+    .align 256
+.endif
+    rts
+")]
+    [InlineData(@"
+.segment ""CODE""
+test:
+.if(1)
+    nop
+.else
+    .align 256
+.endif
+    rts
+")]
+    public void Assemble_UnsupportedDirectiveInInactiveBranch_IsIgnored(string source)
+    {
+        var asm = new Ca65Assembler();
+        var blocks = asm.Assemble(source);
+        Assert.Single(blocks);
+        Assert.Equal("test", blocks[0].Label);
+    }
+
+    [Fact]
+    public void Assemble_ToleratedCompatibilityDirectives_Succeed()
+    {
+        var asm = new Ca65Assembler();
+        var blocks = asm.Assemble(@"
+.segment ""CODE""
+.scope outer
+.PROC my_sub
+my_sub:
+    nop
+    rts
+.endproc
+.endscope
+");
+        Assert.Single(blocks);
+        Assert.Equal("my_sub", blocks[0].Label);
+        Assert.Equal(2, blocks[0].Count);
+    }
+
+    #endregion
 }
