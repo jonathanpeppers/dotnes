@@ -87,6 +87,41 @@ public class RandomTests : ExecutionTests
         Assert.Equal(rand.Length, rand.Distinct().Count());
     }
 
+    [Fact]
+    public void Rand_AndRand8ShareTheSeed()
+    {
+        var cpu = ExecuteProgram(
+            """
+            set_rand(42);
+            poke(0x6000, rand());
+            poke(0x6001, rand8());
+            poke(0x6002, rand());
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """);
+        Assert.Equal(RandomSequence("rand8"), cpu.Memory[0x6000..0x6003]);
+    }
+
+    [Fact]
+    public void Rand_UserMethodNamedRand8IsKept()
+    {
+        byte expected = RandomSequence("rand8")[0];
+        var cpu = ExecuteProgram(
+            """
+            set_rand(42);
+            poke(0x6000, rand());
+            poke(0x6001, rand8());
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            static byte rand8() => 7;
+            """);
+        Assert.NotEqual(7, expected);
+        Assert.Equal(expected, cpu.Memory[0x6000]);
+        Assert.Equal(7, cpu.Memory[0x6001]);
+    }
+
     byte[] RandomSequence(string method)
     {
         var cpu = ExecuteProgram(

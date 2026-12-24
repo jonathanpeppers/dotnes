@@ -348,7 +348,7 @@ partial class Transpiler
     /// <summary>
     /// Gets the method name from a MemberReference, qualified with the declaring type
     /// for BCL methods (e.g., "Array.Fill") to avoid collisions with user functions.
-    /// NESLib methods remain unqualified (e.g., "pal_col"), with aliases resolved ("rand" is "rand8").
+    /// NESLib methods remain unqualified (e.g., "pal_col").
     /// Member references whose parent is a multi-dimensional byte array TypeSpec
     /// (e.g. <c>byte[,]::Get</c>) are mapped to synthetic names that
     /// <see cref="IL2NESWriter"/> recognises (<c>Array2D.Byte.Ctor/Get/Set</c>).
@@ -382,9 +382,7 @@ partial class Transpiler
                 };
             }
         }
-        if (typeName == "NESLib")
-            return ResolveNESLibAlias(name);
-        if (typeName != null)
+        if (typeName != null && typeName != "NESLib")
             return $"{typeName}.{name}";
         return name;
     }
@@ -439,16 +437,9 @@ partial class Transpiler
             var member = reader.GetMemberReference(m);
             if (member.Parent != neslib.Value)
                 continue;
-            UsedMethods.Add(ResolveNESLibAlias(reader.GetString(member.Name)));
+            UsedMethods.Add(reader.GetString(member.Name));
         }
     }
-
-    /// <summary>
-    /// Maps NESLib methods that are only another name for a built-in to that built-in,
-    /// so the call and the subroutine that gets linked agree.
-    /// </summary>
-    static string ResolveNESLibAlias(string name) =>
-        name == nameof(NESLib.rand) ? nameof(NESLib.rand8) : name;
 
     Dictionary<string, ArrayValue> GetArrayValues(MetadataReader reader)
     {
