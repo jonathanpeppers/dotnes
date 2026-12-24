@@ -1,10 +1,15 @@
 using System.Diagnostics;
+using System.Reflection;
 
 namespace dotnes.tests;
 
 public sealed class CompilerCliTests : IDisposable
 {
     const string Usage = "Usage: dotnes.exe";
+
+    // Written by the _AddCompilerPath target in dotnes.tests.csproj
+    static readonly string CompilerPath = typeof(CompilerCliTests).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == "CompilerPath").Value!;
 
     readonly string _directory = Path.Combine(Path.GetTempPath(), $"dotnes-cli-{Guid.NewGuid():N}");
     readonly string _dll;
@@ -80,12 +85,6 @@ public sealed class CompilerCliTests : IDisposable
 
     async Task<(int ExitCode, string Output, string Error)> Run(params string[] arguments)
     {
-        // This runs from src/dotnes.tests/bin/<configuration>/<framework>/, and src/NuGet.props
-        // builds the compiler to bin/<configuration>/ at the root of the repository.
-        var framework = new DirectoryInfo(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
-        string compiler = Path.GetFullPath(Path.Combine(framework.FullName, "..", "..", "..", "..", "..",
-            "bin", framework.Parent!.Name, "dotnes.dll"));
-
         var startInfo = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
             WorkingDirectory = _directory,
@@ -93,7 +92,7 @@ public sealed class CompilerCliTests : IDisposable
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        startInfo.ArgumentList.Add(compiler);
+        startInfo.ArgumentList.Add(CompilerPath);
         foreach (string argument in arguments)
             startInfo.ArgumentList.Add(argument);
 
