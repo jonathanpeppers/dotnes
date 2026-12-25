@@ -150,6 +150,9 @@ Additionally, a `chr_generic.s` file is included as your game's "artwork" (lol?)
 
 This table of data is used to render sprites, text, etc.
 
+To draw a tile of your own and show it on screen, see
+[Your first custom tile](docs/custom-tile.md).
+
 ## Music
 
 .NES also supports NES music playback via the APU. The `samples/music` project
