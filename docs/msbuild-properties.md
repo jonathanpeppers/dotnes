@@ -62,6 +62,20 @@ issues.
 </PropertyGroup>
 ```
 
+After a successful build that uses the default (non-banked) layout, the log also
+reports how much room is left in the ROM:
+
+```
+PRG ROM headroom: 1571 bytes used, 6 reserved for vectors, 31191 free of 32768
+CHR ROM headroom: 8192 bytes used, 0 reserved, 0 free of 8192
+```
+
+Padding counts as free. The default layout addresses at most 32 KB of PRG, so
+with more than two PRG banks it cannot use all of the free bytes. With several
+`CHARS` segments, each one starts on an 8 KB boundary, so free CHR bytes can be
+split between banks. There is no CHR line when `NESChrBanks` is `0`, and neither
+line appears with `NESMmc3BankedLayout`.
+
 ### `NESOptimizeByteHelpers`
 
 Use private RAM parameter homes for proven non-reentrant byte helpers instead of
