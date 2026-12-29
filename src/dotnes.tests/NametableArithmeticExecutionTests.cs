@@ -60,6 +60,48 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
     }
 
     [Fact]
+    public void ConditionalColumnKeepsComputedRowOnBothArms()
+    {
+        var (cpu, addresses, _) = RunAndRecordPpu("""
+            Draw(0, 5, 2);
+            Draw(3, 5, 2);
+            test_stop();
+            while (true) ;
+
+            static void Draw(byte x, byte y, byte z)
+            {
+                vram_adr(NTADR_A(x == 0 ? z : x, (byte)(y + z)));
+            }
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(new ushort[] { 0x20E2, 0x20E3 }, addresses);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Fact]
+    public void ComputedRowReachesScreenEdgeAndWrapsAtByteBoundary()
+    {
+        var (cpu, addresses, _) = RunAndRecordPpu("""
+            Draw(31, 28, 1);
+            Draw(31, 255, 1);
+            test_stop();
+            while (true) ;
+
+            static void Draw(byte column, byte row, byte offset)
+            {
+                vram_adr(NTADR_B(column, (byte)(row + offset)));
+            }
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(new ushort[] { 0x27BF, 0x241F }, addresses);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Fact]
     public void RuntimeColumnsSurviveLoopsBranchesAndLaterParameterReads()
     {
         var (cpu, addresses, data) = RunAndRecordPpu("""
@@ -216,6 +258,26 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
         Assert.Equal(0xFD, cpu.SP);
     }
 
+    [Fact]
+    public void DynamicPokeAddressSurvivesComputedNametableValue()
+    {
+        var cpu = ExecuteProgram("""
+            byte x = peek(0x6000), y = peek(0x6001), z = peek(0x6002), i = peek(0x6003);
+            poke((ushort)(0x6100 + i), (byte)NTADR_A(x, (byte)(y + z)));
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu =>
+        {
+            new byte[] { 3, 5, 2, 1 }.CopyTo(cpu.Memory, 0x6000);
+            new byte[] { 0x55, 0, 0x66 }.CopyTo(cpu.Memory, 0x6100);
+        });
+
+        Assert.Equal(new byte[] { 0x55, 0xE3, 0x66 }, cpu.Memory[0x6100..0x6103]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
     [Theory]
     [InlineData("one_vram_buffer((byte)'B', NTADR_A(x, 2));", 0x2041)]
     [InlineData("one_vram_buffer((byte)'B', NTADR_A(x, (byte)(y + 1)));", 0x2081)]
@@ -350,6 +412,26 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
             0xA3, 0x20, 0xA3, 0x20, 0xA4, 0x20,
             0xFE, 0x20, 0x03, 0x21,
         }, cpu.Memory[0x6010..0x6022]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Fact]
+    public void CapturedNametableAssignmentKeepsStoredAndExpressionValues()
+    {
+        var (cpu, addresses, _) = RunAndRecordPpu("""
+            byte x = peek(0x6000), y = peek(0x6001);
+            ushort saved = 0;
+            vram_adr((ushort)((saved = NTADR_A(x, y)) + 1));
+            DrawSaved();
+            test_stop();
+            while (true) ;
+
+            void DrawSaved() => vram_adr(saved);
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(new ushort[] { 0x20A4, 0x20A3 }, addresses);
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
         Assert.Equal(0xFD, cpu.SP);
     }
