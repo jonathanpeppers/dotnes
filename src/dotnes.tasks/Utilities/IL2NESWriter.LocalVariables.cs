@@ -125,13 +125,30 @@ partial class IL2NESWriter
             // NTADR result is in TEMP ($17 = hi) and TEMP2 ($19 = lo)
             // Store both bytes to the ushort local
             if (isNewAllocation) LocalCount += 2;
-            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
-            Emit(Opcode.STA, AddressMode.Absolute, (ushort)local.Address);
-            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP);
-            Emit(Opcode.STA, AddressMode.Absolute, (ushort)(local.Address + 1));
-            _ntadrRuntimeResult = false;
-            _runtimeValueInA = false;
-            _immediateInA = null;
+            int ntadrProducer = _ntadrRuntimeProducer;
+            bool remainsOnStack = _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                && outputs[outputs.Length - 1] == ntadrProducer;
+            if (remainsOnStack)
+            {
+                EmitLoadNametableAddressIntoAX();
+                Emit(Opcode.STA, AddressMode.Absolute, (ushort)local.Address);
+                Emit(Opcode.STX, AddressMode.Absolute, (ushort)(local.Address + 1));
+                _ntadrRuntimeResult = false;
+                _verifiedWordResults.Add(ntadrProducer);
+                _runtimeValueInA = true;
+                _ushortInAX = true;
+                _immediateInA = null;
+            }
+            else
+            {
+                Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+                Emit(Opcode.STA, AddressMode.Absolute, (ushort)local.Address);
+                Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP);
+                Emit(Opcode.STA, AddressMode.Absolute, (ushort)(local.Address + 1));
+                _ntadrRuntimeResult = false;
+                _runtimeValueInA = false;
+                _immediateInA = null;
+            }
         }
         else if (_runtimeValueInA)
         {
@@ -150,7 +167,19 @@ partial class IL2NESWriter
                 if (isNewAllocation) LocalCount += 1;
                 Emit(Opcode.STA, AddressMode.Absolute, (ushort)local.Address);
             }
-            _runtimeValueInA = false;
+            if (local.IsWord && valueIsWord && producer >= 0
+                && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                && outputs[outputs.Length - 1] == producer)
+            {
+                _runtimeValueInA = true;
+                _ushortInAX = true;
+                if (_dupPreservedUshortHi && Array.IndexOf(outputs, producer) == outputs.Length - 1)
+                    _dupPreservedUshortHi = false;
+            }
+            else
+            {
+                _runtimeValueInA = false;
+            }
             _savedRuntimeToTemp = false;
             _immediateInA = null;
         }
@@ -645,9 +674,18 @@ partial class IL2NESWriter
         if (MethodParamCount == 0)
             throw new InvalidOperationException("ldarg used but MethodParamCount is 0");
 
-        if (_runtimeValueInA && !LastLDA)
+        bool hasLocalInA = _lastLoadedLocalIndex.HasValue
+            && Stack.Count > 0
+            && (_numericValues == null || _numericValues.Outputs[Index].Length > 1)
+            && Locals.TryGetValue(_lastLoadedLocalIndex.Value, out var prevLocal)
+            && prevLocal.Address.HasValue
+            && !prevLocal.IsWord
+            && prevLocal.ArraySize == 0
+            && !(CurrentBlock is { Count: > 0 } blk && blk[blk.Count - 1].Opcode == Opcode.JSR
+                && blk[blk.Count - 1].Operand is LabelOperand pushLbl && pushLbl.Label is "pusha" or "pushax");
+        if ((_runtimeValueInA || hasLocalInA) && !LastLDA)
         {
-            // Save return value to TEMP (not pusha — would shift arg offsets)
+            // Save return value or loaded local to TEMP (not pusha — would shift arg offsets)
             Emit(Opcode.STA, AddressMode.ZeroPage, (byte)NESConstants.TEMP);
             _savedRuntimeToTemp = true;
         }
@@ -681,6 +719,7 @@ partial class IL2NESWriter
         }
         _immediateInA = null;
         _runtimeValueInA = true;
+        _lastLoadedLocalIndex = null;
         Stack.Push(0); // placeholder for runtime value
     }
 }

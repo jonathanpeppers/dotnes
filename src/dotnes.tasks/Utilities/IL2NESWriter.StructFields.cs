@@ -55,9 +55,16 @@ partial class IL2NESWriter
                 Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
 
                 // A duplicated assignment value is still in A:X after STA/STX.
-                if (isNametableAddressInAX && _numericValues?.Outputs[Index] is { Length: > 0 } outputs && outputs[outputs.Length - 1] == valueProducer)
+                if ((isNametableAddressInAX || (_runtimeValueInA && _ushortInAX))
+                    && valueProducer >= 0
+                    && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                    && outputs[outputs.Length - 1] == valueProducer)
                 {
-                    remainingAccumulatorState = isRuntimeNametableAddress ? AccumulatorState.RuntimeUshort : AccumulatorState.Ushort;
+                    remainingAccumulatorState = isRuntimeNametableAddress || _runtimeValueInA
+                        ? AccumulatorState.RuntimeUshort
+                        : AccumulatorState.Ushort;
+                    if (isRuntimeNametableAddress)
+                        _verifiedWordResults.Add(valueProducer);
                 }
             }
             else if (_runtimeValueInA)
@@ -277,6 +284,21 @@ partial class IL2NESWriter
                     }
                     else if (_ntadrRuntimeResult)
                     {
+                        int ntadrProducer = _ntadrRuntimeProducer;
+                        bool remainsOnStack = _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                            && outputs[outputs.Length - 1] == ntadrProducer;
+                        if (remainsOnStack)
+                        {
+                            EmitLoadNametableAddressIntoAX();
+                            Emit(Opcode.STA, AddressMode.Absolute, addr);
+                            Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
+                            _ntadrRuntimeResult = false;
+                            _verifiedWordResults.Add(ntadrProducer);
+                            _runtimeValueInA = true;
+                            _ushortInAX = true;
+                            _immediateInA = null;
+                            return;
+                        }
                         // Runtime NTADR_A/B/C/D leaves its low byte in TEMP2 and high byte in TEMP.
                         Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
                         Emit(Opcode.STA, AddressMode.Absolute, addr);
@@ -294,6 +316,12 @@ partial class IL2NESWriter
                     {
                         Emit(Opcode.STA, AddressMode.Absolute, addr);
                         Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
+                        if (producer >= 0 && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                            && outputs[outputs.Length - 1] == producer)
+                        {
+                            _immediateInA = null;
+                            return;
+                        }
                     }
                     else if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant)
                     {

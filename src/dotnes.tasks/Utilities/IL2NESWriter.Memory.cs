@@ -330,19 +330,17 @@ partial class IL2NESWriter
         {
             bool isBitwise = op is ILOpCode.And or ILOpCode.Or or ILOpCode.Xor;
             bool nametableArg = NumericArgIndex(Instructions[producer + 1]) != null && FeedsNametableCall(producer);
-            bool rhsCombinesRuntimeValues = false;
+            bool arrayParamRhs = TryResolveArrayLocal(Instructions[producer + 1])?.ArrayParameterIndex != null;
+            bool rhsHasByteBinary = false;
             for (int i = producer + 1; i < consumer; i++)
             {
-                if (IsByteBinary(Instructions[i].OpCode)
-                    && _numericValues.Inputs[i] is { Length: 2 } inner
-                    && inner[0] >= 0 && Instructions[inner[0]].GetLdcValue() == null
-                    && inner[1] >= 0 && Instructions[inner[1]].GetLdcValue() == null)
+                if (IsByteBinary(Instructions[i].OpCode))
                 {
-                    rhsCombinesRuntimeValues = true;
+                    rhsHasByteBinary = true;
                     break;
                 }
             }
-            if (!isBitwise && !nametableArg && !rhsCombinesRuntimeValues)
+            if (!isBitwise && !nametableArg && !arrayParamRhs && !rhsHasByteBinary)
                 return false;
         }
         constant = (byte)value;

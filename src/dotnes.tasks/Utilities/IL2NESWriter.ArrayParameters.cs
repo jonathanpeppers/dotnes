@@ -60,15 +60,34 @@ partial class IL2NESWriter
         Emit(Opcode.STA, AddressMode.IndirectIndexed, ptr1);
     }
 
-    void RemoveArrayArgumentLoads(int offset)
+    void RemoveArrayArgumentLoads(int offset, bool preservePriorOperand = false)
     {
         if (!_blockCountAtILOffset.TryGetValue(offset, out int blockCount))
             throw new TranspileException("Array operands have no recorded instruction boundary.", MethodName);
+        var preservedSave = SavedValueState.None;
+        int preservedStackAdjust = 0;
+        if (preservePriorOperand && CurrentBlock is { } block && blockCount < block.Count)
+        {
+            var first = block[blockCount];
+            if (first.Opcode == Opcode.STA && first.Mode == AddressMode.ZeroPage
+                && first.Operand is ImmediateOperand imm && imm.Value == (byte)TEMP)
+            {
+                blockCount++;
+                preservedSave = SavedValueState.ToTemp;
+            }
+            else if (first.Opcode == Opcode.JSR && first.Operand is LabelOperand label
+                && label.Label is "pusha" or "pushax")
+            {
+                blockCount++;
+                preservedSave = SavedValueState.ViaPusha;
+                preservedStackAdjust = label.Label == "pushax" ? 2 : 1;
+            }
+        }
         RemoveLastInstructions(GetBufferedBlockCount() - blockCount);
         if (_arrayArgumentAdjustments.TryGetValue(offset, out int adjustment))
-            _argStackAdjust = adjustment;
+            _argStackAdjust = adjustment + preservedStackAdjust;
         _accState = AccumulatorState.Empty;
-        _savedState = SavedValueState.None;
+        _savedState = preservedSave;
         _lastLoadedLocalIndex = null;
         _lastStaticFieldAddress = null;
         _ldlocByteArrayLabel = null;
@@ -107,7 +126,7 @@ partial class IL2NESWriter
         if (Instructions is null || Index < 2 ||
             TryResolveArrayLocal(Instructions[Index - 2]) is not { ArrayParameterIndex: not null } array)
             return false;
-        RemoveArrayArgumentLoads(Instructions[Index - 2].Offset);
+        RemoveArrayArgumentLoads(Instructions[Index - 2].Offset, preservePriorOperand: true);
         EmitArrayScalar(Instructions[Index - 1], index: true);
         EmitArrayParameterRead(array);
         Stack.Push(0);

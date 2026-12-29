@@ -343,16 +343,10 @@ partial class IL2NESWriter
                 if (Stack.Count > 0)
                     Stack.Push(unchecked((byte)Stack.Pop()));
                 // When truncating from ushort to byte, discard high byte
+                bool wasUshortInAX = _ushortInAX;
                 if (_ushortInAX)
                     _ushortInAX = false;
-                if (_ntadrRuntimeResult)
-                {
-                    if (Instructions is null || Index == 0 || !IsNametableAddressCall(Instructions[Index - 1]))
-                        Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
-                    _ntadrRuntimeResult = false;
-                    _runtimeValueInA = true;
-                    _immediateInA = null;
-                }
+                TryNarrowNametableResultToByte(wasUshortInAX);
                 // A now holds a transformed value, no longer directly from a static field
                 _lastStaticFieldAddress = null;
                 break;
