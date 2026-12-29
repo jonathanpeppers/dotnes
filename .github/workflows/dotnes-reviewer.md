@@ -12,6 +12,7 @@ strict: false
 engine:
   id: copilot
   model: gpt-5.6-sol
+  args: ["--add-dir", "/usr/share/dotnet"]
 features:
   dangerously-disable-sandbox-agent: true
 sandbox:
