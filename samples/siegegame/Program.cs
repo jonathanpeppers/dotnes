@@ -214,7 +214,7 @@ while (true)
         {
             ppu_wait_nmi();
             lastTrigger = pad_trigger(0);
-            if ((lastTrigger & PAD.A) != 0)
+            if (pad_pressed(lastTrigger, PAD.A))
             {
                 score = 0;
                 wave = 1;
@@ -291,7 +291,7 @@ while (true)
 
             // Place wall with A — check arrays, defer VRAM update
             doPlaceWall = 0;
-            if ((lastTrigger & PAD.A) != 0)
+            if (pad_pressed(lastTrigger, PAD.A))
             {
                 if (cursorX > BOARD_X)
                 {
@@ -328,7 +328,7 @@ while (true)
 
             // Remove wall with B — check arrays, defer VRAM update
             doRemoveWall = 0;
-            if ((lastTrigger & PAD.B) != 0)
+            if (pad_pressed(lastTrigger, PAD.B))
             {
                 for (byte w = 0; w < wallCount; w++)
                 {
@@ -482,7 +482,7 @@ while (true)
             ppu_wait_nmi();
             sfxFrames = tick_sfx(sfxFrames);
             lastTrigger = pad_trigger(0);
-            if ((lastTrigger & PAD.A) != 0)
+            if (pad_pressed(lastTrigger, PAD.A))
             {
                 if (sfxFrames != 0)
                 {

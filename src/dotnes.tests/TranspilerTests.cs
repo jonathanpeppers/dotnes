@@ -88,6 +88,8 @@ public class TranspilerTests
     [InlineData("irq", false, "Horizontal", 4, 4, 1)]
     [InlineData("climber", true)]
     [InlineData("climber", false)]
+    [InlineData("fami", true)]
+    [InlineData("fami", false)]
     [InlineData("siegegame", true)]
     [InlineData("siegegame", false)]
     [InlineData("pong", true)]

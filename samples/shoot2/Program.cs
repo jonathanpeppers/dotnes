@@ -229,7 +229,7 @@ while (true)
 
     PAD pad = pad_poll(0);
 
-    if ((pad & PAD.A) != 0)
+    if (pad_pressed(pad, PAD.A))
     {
         if (fire_cooldown == 0)
         {

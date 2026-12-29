@@ -147,7 +147,7 @@ while (true)
 {
     ppu_wait_nmi();
     rseed = (byte)(rseed + 1);
-    if ((pad_poll(0) & PAD.START) != 0) break;
+    if (pad_pressed(pad_poll(0), PAD.START)) break;
 }
 set_rand(rseed);
 scroll(0, 240);
@@ -620,7 +620,7 @@ while (true)
             while (true)
             {
                 ppu_wait_nmi();
-                if ((pad_poll(0) & PAD.START) != 0) break;
+                if (pad_pressed(pad_poll(0), PAD.START)) break;
             }
             game_on = 0;
         }
@@ -633,7 +633,7 @@ while (true)
             while (true)
             {
                 ppu_wait_nmi();
-                if ((pad_poll(0) & PAD.START) != 0) break;
+                if (pad_pressed(pad_poll(0), PAD.START)) break;
             }
             game_on = 0;
         }
