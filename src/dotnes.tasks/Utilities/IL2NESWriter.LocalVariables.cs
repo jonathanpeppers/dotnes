@@ -307,6 +307,9 @@ partial class IL2NESWriter
             UsedMethods?.Add("pushax");
             _ushortInAX = false;
             _immediateInA = null;
+            if (Instructions is not null && Index + 1 < Instructions.Length
+                && Instructions[Index + 1] is { OpCode: ILOpCode.Call, String: nameof(bcd_add) })
+                _runtimeValueInA = false;
         }
         if (_runtimeValueInA)
         {
