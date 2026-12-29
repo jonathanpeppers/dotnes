@@ -1,9 +1,162 @@
+using System.Text.RegularExpressions;
 using Xunit.Abstractions;
 
 namespace dotnes.tests;
 
 public class NametableArithmeticExecutionTests(ITestOutputHelper output) : ExecutionTests(output)
 {
+    // x = 3, y = 5, z = 2
+    [Theory]
+    [InlineData("x, y", 3, 5)]
+    [InlineData("y, x", 5, 3)]
+    [InlineData("x, (byte)(y + 1)", 3, 6)]
+    [InlineData("(byte)(x + 1), y", 4, 5)]
+    [InlineData("(byte)(1 + x), y", 4, 5)]
+    [InlineData("(byte)(x + z), (byte)(y + z)", 5, 7)]
+    [InlineData("x, (byte)(y - z)", 3, 3)]
+    [InlineData("x, (byte)(29 - y)", 3, 24)]
+    [InlineData("x, (byte)(y * 2)", 3, 10)]
+    [InlineData("x, (byte)(y + z + 1)", 3, 8)]
+    [InlineData("x, (byte)(4 + z * 6)", 3, 16)]
+    [InlineData("x, peek(0x6001)", 3, 5)]
+    [InlineData("peek(0x6000), (byte)(y + 1)", 3, 6)]
+    [InlineData("(byte)(x == 0 ? z : x), (byte)(y + z)", 3, 7)]
+    [InlineData("3, y", 3, 5)]
+    [InlineData("3, (byte)(y + z)", 3, 7)]
+    public void RuntimeArgumentsKeepColumnRowAndStack(string arguments, int column, int row)
+    {
+        string body = $"vram_adr(NTADR_A({arguments})); vram_put(x); vram_put(y); vram_put(z);";
+        string load = "x = peek(0x6000); y = peek(0x6001); z = peek(0x6002);";
+        var (cpu, addresses, data) = RunAndRecordPpu($$"""
+            byte x, y, z;
+            {{load}}
+            {{body}}
+            Parameters(3, 5, 2);
+            Locals(9);
+            {{Regex.Replace(load + body, @"\b[xyz]\b", "State.$0")}}
+            test_stop();
+            while (true) ;
+
+            static void Parameters(byte x, byte y, byte z) { {{body}} }
+            static void Locals(byte unused) { byte x, y, z; {{load}} {{body}} }
+            static extern void test_stop();
+            static class State { public static byte x, y, z; }
+            """);
+
+        Assert.Equal(Enumerable.Repeat(NESLib.NTADR_A((byte)column, (byte)row), 4), addresses);
+        Assert.Equal(Enumerable.Repeat(new byte[] { 3, 5, 2 }, 4).SelectMany(values => values), data);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Fact]
+    public void RuntimeColumnsSurviveLoopsBranchesAndLaterParameterReads()
+    {
+        var (cpu, addresses, data) = RunAndRecordPpu("""
+            byte[] columns = [9, 7];
+            Draw(3, columns, 5);
+            test_stop();
+            while (true) ;
+
+            static void Draw(byte x, byte[] columns, byte y)
+            {
+                for (byte i = 0; i < 2; i++)
+                    vram_adr(NTADR_A(x, (byte)(y + i)));
+                if (y != 0)
+                    vram_adr(NTADR_A(columns[1], y));
+                ushort address = NTADR_A(x, (byte)(y + 1));
+                vram_adr(address);
+                vram_adr((ushort)(NTADR_A(x, y) + 1));
+                vram_adr(NTADR_A(x++, (byte)(y + 1)));
+                vram_put(x);
+                vram_put(columns[0]);
+                vram_put(y);
+            }
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(new[]
+        {
+            NESLib.NTADR_A(3, 5), NESLib.NTADR_A(3, 6), NESLib.NTADR_A(7, 5),
+            NESLib.NTADR_A(3, 6), NESLib.NTADR_A(4, 5), NESLib.NTADR_A(3, 6)
+        }, addresses);
+        Assert.Equal(new byte[] { 4, 9, 5 }, data);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Theory]
+    [InlineData("NTADR_A", 0x2041)]
+    [InlineData("NTADR_B", 0x2441)]
+    [InlineData("NTADR_C", 0x2841)]
+    [InlineData("NTADR_D", 0x2C41)]
+    public void RuntimeColumnsKeepConstantRow(string intrinsic, int expected)
+    {
+        var (cpu, addresses, data) = RunAndRecordPpu($$"""
+            State.column = peek(0x6003);
+            vram_adr({{intrinsic}}(State.column, 2));
+            vram_put(State.column);
+            byte local = peek(0x6003);
+            vram_adr({{intrinsic}}(local, 2));
+            vram_adr({{intrinsic}}(peek(0x6003), 2));
+            Parameter(1);
+            Copy(1);
+            Local(7);
+            test_stop();
+            while (true) ;
+
+            static void Parameter(byte x) { vram_adr({{intrinsic}}(x, 2)); }
+            static void Copy(byte x) { byte column = x; vram_adr({{intrinsic}}(column, 2)); }
+            static void Local(byte unused) { byte x = peek(0x6003); x &= 31; vram_adr({{intrinsic}}(x, 2)); }
+            static extern void test_stop();
+            static class State { public static byte column; }
+            """);
+
+        Assert.Equal(Enumerable.Repeat((ushort)expected, 6), addresses);
+        Assert.Equal(new byte[] { 1 }, data);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Theory]
+    [InlineData("vrambuf_put(NTADR_A(x, 2), \"B\");", 0x6041)]
+    [InlineData("vrambuf_put(NTADR_A(x, (byte)(y + 1)), \"B\");", 0x6081)]
+    [InlineData("byte[] text = new byte[1]; text[0] = (byte)'B'; vrambuf_put(NTADR_A(x, y), text, 1);", 0x6061)]
+    [InlineData("byte[] text = new byte[1]; text[0] = (byte)'B'; vrambuf_put_vert(NTADR_A(x, 2), text, 1);", 0xE041)]
+    [InlineData("byte[] text = new byte[1]; text[0] = (byte)'B'; vrambuf_put_vert(NTADR_A(x, (byte)(y + 1)), text, 1);", 0xE081)]
+    public void ParameterColumnCanFillVramBuffers(string body, int expected)
+    {
+        var (cpu, _, _) = RunAndRecordPpu($$"""
+            Draw(1, 3);
+            test_stop();
+            while (true) ;
+
+            static void Draw(byte x, byte y) { {{body}} }
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(new byte[] { (byte)(expected >> 8), (byte)expected, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    (Cpu6502 Cpu, List<ushort> Addresses, List<byte> Data) RunAndRecordPpu(string source)
+    {
+        var addressBytes = new List<byte>();
+        var data = new List<byte>();
+        var cpu = ExecuteProgram(source, cpu =>
+        {
+            new byte[] { 3, 5, 2, 1 }.CopyTo(cpu.Memory, 0x6000);
+            cpu.WriteBus = (address, value) =>
+            {
+                cpu.Memory[address] = value;
+                if (address == NESConstants.PPU_ADDR)
+                    addressBytes.Add(value);
+                else if (address == NESConstants.PPU_DATA)
+                    data.Add(value);
+            };
+        });
+        return (cpu, addressBytes.Chunk(2).Select(pair => (ushort)(pair[0] << 8 | pair[1])).ToList(), data);
+    }
+
     // Expected results are for NTADR_A(1, 2) = $2041; the other nametables add their offset first.
     static readonly (string Expression, Func<int, int> Evaluate)[] s_operations =
     [

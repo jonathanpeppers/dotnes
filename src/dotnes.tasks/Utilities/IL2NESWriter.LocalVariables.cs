@@ -280,6 +280,11 @@ partial class IL2NESWriter
 
     void WriteLdc(byte operand)
     {
+        if (IsDeferredLeftConstant(Index, out _))
+        {
+            Stack.Push(operand);
+            return;
+        }
         if (_ushortInAX)
         {
             // Check if the next instruction can handle A:X directly
@@ -415,6 +420,9 @@ partial class IL2NESWriter
     bool ScanForUpcomingMultiArgCall()
     {
         if (Instructions is null || Index + 1 >= Instructions.Length)
+            return false;
+        // PrepareNametableColumn saves this value; the next load starts the NTADR row.
+        if (_nametableRows?.ContainsKey(Index + 1) == true)
             return false;
 
         var nextOp = Instructions[Index + 1].OpCode;

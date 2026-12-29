@@ -675,6 +675,7 @@ partial class IL2NESWriter : NESWriter
     {
         _numericArgAdjust[ilOffset] = _argStackAdjust;
         PrepareMemoryOperands();
+        PrepareNametableColumn();
         _numericWordAtILOffset[ilOffset] = _ushortInAX;
         _numericRuntimeAtILOffset[ilOffset] = _runtimeValueInA || _ntadrRuntimeResult;
         if (_bufferedBlock != null)

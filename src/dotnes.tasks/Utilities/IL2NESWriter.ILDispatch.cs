@@ -52,7 +52,7 @@ partial class IL2NESWriter
             previous = instruction.OpCode;
             return;
         }
-        if (TryWriteLocalBinary(instruction.OpCode))
+        if (TryWriteDeferredByteBinary(instruction.OpCode) || TryWriteLocalBinary(instruction.OpCode))
             return;
 
         // Clear ldloc byte array label for non-ldloc instructions
@@ -2052,6 +2052,7 @@ partial class IL2NESWriter
                     case nameof(NTADR_D):
                         {
                             var block = CurrentBlock!;
+                            bool columnSaved = RestoreNametableColumn();
                             // Check if y (last loaded value) is runtime: LDA $abs or LDA $abs,X vs LDA #imm.
                             // For AbsoluteX/AbsoluteY (typically a byte-array element load), we must also see
                             // evidence of a separate x load earlier in the block — otherwise lastInstr IS the
@@ -2116,7 +2117,7 @@ partial class IL2NESWriter
                                 }
                             }
 
-                            if (!yIsRuntime && !yIsExpression && !xIsRuntime)
+                            if (!columnSaved && !yIsRuntime && !yIsExpression && !xIsRuntime)
                             {
                                 // Compile-time: both args are constants
                                 byte cy = checked((byte)Stack.Pop());
@@ -2149,7 +2150,11 @@ partial class IL2NESWriter
                                     nameof(NTADR_D) => "nametable_d",
                                     _ => throw new InvalidOperationException(),
                                 };
-                                if (yIsExpression)
+                                if (columnSaved)
+                                {
+                                    // TEMP = x, A = y
+                                }
+                                else if (yIsExpression)
                                 {
                                     // Runtime y from expression (row + 10 etc.), x was pusha'd
                                     // A has the y expression result, cc65 stack has x
@@ -2450,6 +2455,9 @@ partial class IL2NESWriter
                                 _runtimeValueInA = false;
                                 _ntadrRuntimeResult = true;
                             }
+                            // The call consumed a constant column that a parameter row pushed to the cc65 stack.
+                            if (_numericValues?.Inputs[Index] is { Length: 2 } arguments && arguments[0] >= 0)
+                                _argStackAdjust = _numericArgAdjust[Instructions![arguments[0] + 1].Offset];
                             if (IsArithmeticLeftOperand(Index))
                             {
                                 // Both forms leave the address in A:X. Expose it as an ordinary word, like a

@@ -247,7 +247,7 @@ partial class IL2NESWriter
             return false;
         for (int i = 0; i < first; i++)
             if (_numericValues.Consumers[i].Any(consumer => consumer >= Index)
-                && !IsSavedMemoryAddress(i, Index))
+                && !IsSavedMemoryAddress(i, Index) && !IsDeferredLeftConstant(i, out _))
                 return false;
         for (int i = first; i < Index; i++)
             if (_numericValues.Escapes[i] || _numericValues.Consumers[i].Count > 1)
