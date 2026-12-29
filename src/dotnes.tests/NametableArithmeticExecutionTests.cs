@@ -17,12 +17,19 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
     [InlineData("x, (byte)(29 - y)", 3, 24)]
     [InlineData("x, (byte)(y * 2)", 3, 10)]
     [InlineData("x, (byte)(y + z + 1)", 3, 8)]
+    [InlineData("x, (byte)(3 | (y + z))", 3, 7)]
+    [InlineData("x, (byte)(8 | (y + z))", 3, 15)]
+    [InlineData("x, (byte)(8 + (y + z))", 3, 15)]
+    [InlineData("x, (byte)(29 - (y + z))", 3, 22)]
+    [InlineData("x, (byte)(15 ^ (y + z))", 3, 8)]
+    [InlineData("x, (byte)(15 & (y + z))", 3, 7)]
     [InlineData("x, (byte)(4 + z * 6)", 3, 16)]
     [InlineData("x, peek(0x6001)", 3, 5)]
     [InlineData("peek(0x6000), (byte)(y + 1)", 3, 6)]
     [InlineData("(byte)(x == 0 ? z : x), (byte)(y + z)", 3, 7)]
     [InlineData("3, y", 3, 5)]
     [InlineData("3, (byte)(y + z)", 3, 7)]
+    [InlineData("3, (byte)(8 | (y + z))", 3, 15)]
     public void RuntimeArgumentsKeepColumnRowAndStack(string arguments, int column, int row)
     {
         string body = $"vram_adr(NTADR_A({arguments})); vram_put(x); vram_put(y); vram_put(z);";
@@ -120,6 +127,7 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
     [Theory]
     [InlineData("vrambuf_put(NTADR_A(x, 2), \"B\");", 0x6041)]
     [InlineData("vrambuf_put(NTADR_A(x, (byte)(y + 1)), \"B\");", 0x6081)]
+    [InlineData("byte[] text = new byte[1]; text[0] = (byte)'B'; vrambuf_put(NTADR_A(x, 2), text, 1);", 0x6041)]
     [InlineData("byte[] text = new byte[1]; text[0] = (byte)'B'; vrambuf_put(NTADR_A(x, y), text, 1);", 0x6061)]
     [InlineData("byte[] text = new byte[1]; text[0] = (byte)'B'; vrambuf_put_vert(NTADR_A(x, 2), text, 1);", 0xE041)]
     [InlineData("byte[] text = new byte[1]; text[0] = (byte)'B'; vrambuf_put_vert(NTADR_A(x, (byte)(y + 1)), text, 1);", 0xE081)]
@@ -136,6 +144,117 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
 
         Assert.Equal(new byte[] { (byte)(expected >> 8), (byte)expected, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Fact]
+    public void NametableAddressAsNestedCallArgumentKeepsCallerStackBalanced()
+    {
+        var cpu = ExecuteProgram("""
+            Draw(3, 5, 2);
+            test_stop();
+            while (true) ;
+
+            static void Draw(byte a, byte b, byte c)
+            {
+                Sink(a, (byte)NTADR_A(b, 2), c);
+                Sink2(a, (byte)NTADR_A(b, c), b);
+                Sink3(a, (byte)NTADR_A(3, (byte)(b + 1)), c);
+                Sink4(a, (byte)NTADR_A(b, (byte)(8 | (b + c))), c);
+                SinkPair(a, (byte)NTADR_A(b, 2));
+                SinkPair2(3, (byte)NTADR_A(b, 2));
+            }
+            static void Sink(byte first, byte second, byte third)
+            {
+                poke(0x6010, first);
+                poke(0x6011, second);
+                poke(0x6012, third);
+            }
+            static void Sink2(byte first, byte second, byte third)
+            {
+                poke(0x6013, first);
+                poke(0x6014, second);
+                poke(0x6015, third);
+            }
+            static void Sink3(byte first, byte second, byte third)
+            {
+                poke(0x6016, first);
+                poke(0x6017, second);
+                poke(0x6018, third);
+            }
+            static void Sink4(byte first, byte second, byte third)
+            {
+                poke(0x6019, first);
+                poke(0x601A, second);
+                poke(0x601B, third);
+            }
+            static void SinkPair(byte first, byte second)
+            {
+                poke(0x601C, first);
+                poke(0x601D, second);
+            }
+            static void SinkPair2(byte first, byte second)
+            {
+                poke(0x601E, first);
+                poke(0x601F, second);
+            }
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(new byte[]
+        {
+            3, (byte)NESLib.NTADR_A(5, 2), 2,
+            3, (byte)NESLib.NTADR_A(5, 2), 5,
+            3, (byte)NESLib.NTADR_A(3, 6), 2,
+            3, (byte)NESLib.NTADR_A(5, 15), 2,
+            3, (byte)NESLib.NTADR_A(5, 2),
+            3, (byte)NESLib.NTADR_A(5, 2),
+        }, cpu.Memory[0x6010..0x6020]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Theory]
+    [InlineData("one_vram_buffer((byte)'B', NTADR_A(x, 2));", 0x2041)]
+    [InlineData("one_vram_buffer((byte)'B', NTADR_A(x, (byte)(y + 1)));", 0x2081)]
+    public void OuterCallPushaBeforeNametableAddressIsNotConsumed(string body, int expected)
+    {
+        var cpu = ExecuteProgram($$"""
+            clear_vram_buffer();
+            Draw(1, 3);
+            test_stop();
+            while (true) ;
+
+            static void Draw(byte x, byte y) { {{body}} }
+            static extern void test_stop();
+            """);
+
+        // one_vram_buffer writes [hi, lo, data, 0xFF] to VRAM_BUF ($0100)
+        Assert.Equal(new byte[] { (byte)(expected >> 8), (byte)expected, (byte)'B', 0xFF }, cpu.Memory[0x100..0x104]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Theory]
+    [InlineData("multi_vram_buffer_horz(text, 1, NTADR_A(x, 2));", 0x6041)]
+    [InlineData("multi_vram_buffer_horz(text, 1, NTADR_A(x, (byte)(y + 1)));", 0x6081)]
+    [InlineData("multi_vram_buffer_horz(text, 1, NTADR_A(1, (byte)(y + 1)));", 0x6081)]
+    public void MultiVramBufferPushaBeforeNametableAddressIsNotConsumed(string body, int expected)
+    {
+        var cpu = ExecuteProgram($$"""
+            clear_vram_buffer();
+            byte[] text = new byte[1];
+            text[0] = (byte)'B';
+            Draw(text, 1, 3);
+            test_stop();
+            while (true) ;
+
+            static void Draw(byte[] text, byte x, byte y) { {{body}} }
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(new byte[] { (byte)(expected >> 8), (byte)expected, 1, (byte)'B', 0xFF }, cpu.Memory[0x100..0x105]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
     }
 
     (Cpu6502 Cpu, List<ushort> Addresses, List<byte> Data) RunAndRecordPpu(string source)

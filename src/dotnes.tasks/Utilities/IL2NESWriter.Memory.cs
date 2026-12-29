@@ -223,7 +223,8 @@ partial class IL2NESWriter
             || _numericValues.Inputs[Index] is not { Length: 2 } inputs)
             return false;
 
-        if (_memorySaveOrder.Count > 0 && inputs.All(input => NumericType(input) == PrimitiveTypeCode.Byte)
+        if ((_memorySaveOrder.Count > 0 || HasDeferredLeftConstantOnStack(inputs[0]))
+            && inputs.All(input => NumericType(input) == PrimitiveTypeCode.Byte)
             && Instructions![inputs[1]].GetLdcValue() == null
             && TryNumericOperands(out int left, out int right))
         {
@@ -245,9 +246,25 @@ partial class IL2NESWriter
         return true;
     }
 
+    bool HasDeferredLeftConstantOnStack(int first)
+    {
+        if (_numericValues is null || first <= 0)
+            return false;
+        for (int i = 0; i < first; i++)
+            if (_numericValues.Consumers[i].Any(consumer => consumer >= Index)
+                && IsDeferredLeftConstant(i, out _))
+                return true;
+        return false;
+    }
+
     // The right operand is a byte in A or a word in A:X.
     void EmitDeferredLeftConstant(ILOpCode op, byte constant)
     {
+        if (!_ushortInAX && RequiresNumericWord(Index, new HashSet<int>()))
+        {
+            Emit(Opcode.LDX, AddressMode.Immediate, 0);
+            _ushortInAX = true;
+        }
         if (op == ILOpCode.Sub)
         {
             // constant - value == constant + ~value + 1
@@ -288,8 +305,9 @@ partial class IL2NESWriter
         op is ILOpCode.Add or ILOpCode.Sub or ILOpCode.And or ILOpCode.Or or ILOpCode.Xor;
 
     /// <summary>
-    /// A byte constant left of a runtime value is not loaded while an earlier operand is saved, or before a
-    /// parameter load in an NTADR argument, which would push it to the cc65 stack.
+    /// A byte constant left of a runtime value is not loaded while an earlier operand is saved, before a
+    /// parameter load, or when the right operand is a bitwise or compound expression whose evaluation would
+    /// otherwise push the constant to the cc65 stack and leave it unbalanced.
     /// <see cref="TryWriteDeferredByteBinary"/> applies it to the right operand in A.
     /// </summary>
     bool IsDeferredLeftConstant(int producer, out byte constant)
@@ -297,11 +315,36 @@ partial class IL2NESWriter
         constant = 0;
         if (_numericValues is null || producer < 0
             || Instructions![producer].GetLdcValue() is not (>= 0 and <= byte.MaxValue and int value)
-            || _numericValues.Consumers[producer] is not { Count: 1 } consumers
-            || !IsByteBinary(Instructions[consumers[0]].OpCode) || _numericValues.Inputs[consumers[0]][0] != producer
-            || _memorySaveOrder.Count == 0
-                && (NumericArgIndex(Instructions[producer + 1]) == null || !FeedsNametableCall(producer)))
+            || _numericValues.Consumers[producer] is not { Count: 1 } consumers)
             return false;
+        int consumer = consumers[0];
+        var op = Instructions[consumer].OpCode;
+        if (!IsByteBinary(op) || _numericValues.Inputs[consumer][0] != producer)
+            return false;
+        int right = _numericValues.Inputs[consumer][1];
+        if (right < 0 || Instructions[right].GetLdcValue() != null)
+            return false;
+        if (NumericType(right) == PrimitiveTypeCode.SByte && RequiresNumericWord(consumer, new HashSet<int>()))
+            return false;
+        if (_memorySaveOrder.Count == 0)
+        {
+            bool isBitwise = op is ILOpCode.And or ILOpCode.Or or ILOpCode.Xor;
+            bool nametableArg = NumericArgIndex(Instructions[producer + 1]) != null && FeedsNametableCall(producer);
+            bool rhsCombinesRuntimeValues = false;
+            for (int i = producer + 1; i < consumer; i++)
+            {
+                if (IsByteBinary(Instructions[i].OpCode)
+                    && _numericValues.Inputs[i] is { Length: 2 } inner
+                    && inner[0] >= 0 && Instructions[inner[0]].GetLdcValue() == null
+                    && inner[1] >= 0 && Instructions[inner[1]].GetLdcValue() == null)
+                {
+                    rhsCombinesRuntimeValues = true;
+                    break;
+                }
+            }
+            if (!isBitwise && !nametableArg && !rhsCombinesRuntimeValues)
+                return false;
+        }
         constant = (byte)value;
         return true;
     }

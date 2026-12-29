@@ -345,6 +345,14 @@ partial class IL2NESWriter
                 // When truncating from ushort to byte, discard high byte
                 if (_ushortInAX)
                     _ushortInAX = false;
+                if (_ntadrRuntimeResult)
+                {
+                    if (Instructions is null || Index == 0 || !IsNametableAddressCall(Instructions[Index - 1]))
+                        Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+                    _ntadrRuntimeResult = false;
+                    _runtimeValueInA = true;
+                    _immediateInA = null;
+                }
                 // A now holds a transformed value, no longer directly from a static field
                 _lastStaticFieldAddress = null;
                 break;
@@ -2059,25 +2067,38 @@ partial class IL2NESWriter
                             // runtime x load and the y constant was skipped by WriteLdc(byte) because
                             // _runtimeValueInA was true. That case must go through the xFromFlag path below.
                             var lastInstr = block[block.Count - 1];
+                            int rowBlockStart = 0;
+                            bool hasRowBlockStart = false;
+                            if (Instructions != null
+                                && _numericValues?.Inputs[Index] is { Length: 2 } ntadrInputs
+                                && ntadrInputs[0] >= 0 && ntadrInputs[0] + 1 < Instructions.Length
+                                && _blockCountAtILOffset.TryGetValue(Instructions[ntadrInputs[0] + 1].Offset, out int rowStart)
+                                && rowStart <= block.Count)
+                            {
+                                rowBlockStart = rowStart;
+                                hasRowBlockStart = true;
+                            }
                             // A deferred literal y leaves the runtime x in A, regardless of earlier loads.
-                            bool yIsDeferredConstant = _runtimeValueInA && Instructions != null
+                            bool yIsDeferredConstant = !columnSaved && _runtimeValueInA && Instructions != null
                                 && _numericValues?.Inputs[Index] is { Length: 2 } inputs
                                 && inputs[1] == Index - 1 && inputs[1] >= 0
                                 && Instructions[inputs[1]].GetLdcValue() != null
                                 && _blockCountAtILOffset.TryGetValue(Instructions[inputs[1]].Offset, out int beforeY)
                                 && beforeY == block.Count;
-                            bool yIsRuntime = !yIsDeferredConstant && lastInstr.Opcode == Opcode.LDA && (
+                            bool yIsRuntime = !columnSaved && !yIsDeferredConstant
+                                && (!hasRowBlockStart || block.Count > rowBlockStart)
+                                && lastInstr.Opcode == Opcode.LDA && (
                                 lastInstr.Mode == AddressMode.Absolute
                                 || ((lastInstr.Mode == AddressMode.AbsoluteX || lastInstr.Mode == AddressMode.AbsoluteY)
                                     && HasSeparateXLoadBefore(block, block.Count - 1)));
 
                             // Check if y is a runtime expression (e.g. row + 10):
-                            // _runtimeValueInA is true AND there's a JSR pusha in the block
-                            // (meaning x was pusha'd, and the expression result in A is y)
+                            // _runtimeValueInA is true AND there's a JSR pusha emitted for this
+                            // call's row argument (meaning x was pusha'd, and A holds y).
                             bool yIsExpression = false;
-                            if (!yIsDeferredConstant && !yIsRuntime && _runtimeValueInA)
+                            if (!columnSaved && !yIsDeferredConstant && !yIsRuntime && _runtimeValueInA)
                             {
-                                for (int bi = block.Count - 1; bi >= 0; bi--)
+                                for (int bi = block.Count - 1; bi >= rowBlockStart; bi--)
                                 {
                                     if (block[bi].Opcode == Opcode.JSR &&
                                         block[bi].Operand is LabelOperand lbl)
@@ -2456,8 +2477,11 @@ partial class IL2NESWriter
                                 _ntadrRuntimeResult = true;
                             }
                             // The call consumed a constant column that a parameter row pushed to the cc65 stack.
-                            if (_numericValues?.Inputs[Index] is { Length: 2 } arguments && arguments[0] >= 0)
-                                _argStackAdjust = _numericArgAdjust[Instructions![arguments[0] + 1].Offset];
+                            if (Instructions != null
+                                && _numericValues?.Inputs[Index] is { Length: 2 } arguments
+                                && arguments[0] >= 0 && arguments[0] + 1 < Instructions.Length
+                                && _numericArgAdjust.TryGetValue(Instructions[arguments[0] + 1].Offset, out int savedArgAdjust))
+                                _argStackAdjust = savedArgAdjust;
                             if (IsArithmeticLeftOperand(Index))
                             {
                                 // Both forms leave the address in A:X. Expose it as an ordinary word, like a
