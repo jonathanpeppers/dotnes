@@ -16,7 +16,7 @@ string repoRoot = Path.GetFullPath(".");
 
 // Static samples get a PNG, animated samples get a GIF
 HashSet<string> staticSamples = [
-    "hello", "hellofs", "attributetable", "tileset1",
+    "hello", "hellofs", "attributetable", "customtile", "tileset1",
     "rletitle", "tint", "staticsprite", "nestedloop"
 ];
 

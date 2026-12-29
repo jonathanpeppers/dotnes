@@ -12,6 +12,7 @@
   <Project Path="bigsprites/bigsprites.csproj" />
   <Project Path="climber/climber.csproj" />
   <Project Path="conio/conio.csproj" />
+  <Project Path="customtile/customtile.csproj" />
   <Project Path="fade/fade.csproj" />
   <Project Path="fami/fami.csproj" />
   <Project Path="flicker/flicker.csproj" />
