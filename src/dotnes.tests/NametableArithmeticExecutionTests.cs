@@ -169,6 +169,62 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
     }
 
     [Fact]
+    public void RuntimeShortCastCanBeFirstBcdAddArgument()
+    {
+        var writes = new List<byte>();
+        var cpu = ExecuteProgram("""
+            byte x = peek(0x6000);
+            x &= 31;
+            vram_adr(bcd_add((ushort)(short)NTADR_A(x, 2), 1));
+            test_stop();
+            while (true) ;
+
+            static extern void test_stop();
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 1;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        Assert.Equal(new byte[] { 0x20, 0x42 }, writes);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Fact]
+    public void RuntimeByteOffsetAfterShortCastPreservesNametableCarry()
+    {
+        var writes = new List<byte>();
+        var cpu = ExecuteProgram("""
+            byte x = peek(0x6000);
+            x &= 31;
+            byte y = peek(0x6001);
+            vram_adr((ushort)((short)NTADR_A(x, 2) + y));
+            test_stop();
+            while (true) ;
+
+            static extern void test_stop();
+            """, cpu =>
+            {
+                cpu.Memory[0x6000] = 1;
+                cpu.Memory[0x6001] = 0xC0;
+                cpu.WriteBus = (address, value) =>
+                {
+                    if (address == NESConstants.PPU_ADDR)
+                        writes.Add(value);
+                    cpu.Memory[address] = value;
+                };
+            });
+
+        Assert.Equal(new byte[] { 0x21, 0x01 }, writes);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
+    [Fact]
     public void AddingAfterNametableShiftKeepsSoftwareStackBalanced()
     {
         var writes = new List<byte>();
