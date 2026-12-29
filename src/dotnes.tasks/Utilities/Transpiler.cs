@@ -140,6 +140,8 @@ partial class Transpiler : IDisposable
         ValidateRomConfiguration();
 
         byte[]? chrData = null;
+        int prgUsed = 0, chrUsed = 0;
+        const int vectorAddressesSize = 6;
 
         if (_chrBanks > 0)
         {
@@ -159,6 +161,7 @@ partial class Transpiler : IDisposable
                     if (segment.Name == "CHARS")
                     {
                         chrBytes.AddRange(segment.Bytes);
+                        chrUsed += segment.Bytes.Length;
 
                         // Pad this segment to the next 8 KB boundary
                         int remainder = segment.Bytes.Length % NESWriter.CHR_ROM_BLOCK_SIZE;
@@ -219,8 +222,8 @@ partial class Transpiler : IDisposable
         {
             ushort reset_data = program.BaseAddress;
             var programBytes = program.ToBytes();
+            prgUsed = programBytes.Length;
             int totalPrgSize = checked(_prgBanks * NESWriter.PRG_ROM_BLOCK_SIZE);
-            const int vectorAddressesSize = 6;
             if (programBytes.Length > totalPrgSize - vectorAddressesSize)
             {
                 throw new InvalidOperationException(
@@ -301,6 +304,14 @@ partial class Transpiler : IDisposable
 
         writer.Flush();
         _logger.WriteLine($"ROM complete. Total size: {stream.Length} bytes");
+        if (!_mmc3BankedLayout)
+        {
+            if (_prgBanks <= 2)
+                _logger.WriteLine(
+                    $"PRG ROM headroom: {prgUsed} bytes used, {vectorAddressesSize} reserved for vectors, {prgImage.Length - vectorAddressesSize - prgUsed} free of {prgImage.Length}");
+            if (chrImage.Length > 0)
+                _logger.WriteLine($"CHR ROM headroom: {chrUsed} bytes used, 0 reserved, {chrImage.Length - chrUsed} free of {chrImage.Length}");
+        }
     }
 
     internal Program6502 CompileProgram(out ushort sizeOfMain, out ushort locals)

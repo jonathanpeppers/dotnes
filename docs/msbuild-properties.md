@@ -62,6 +62,27 @@ issues.
 </PropertyGroup>
 ```
 
+After a successful build that uses the default (non-banked) layout, the log also
+reports how much room is left in the ROM. From the repository root, build the
+solution once to create the local packages used by samples, then rebuild the
+hello sample with normal verbosity so the transpilation messages are shown:
+
+```sh
+dotnet build
+dotnet build samples/hello/hello.csproj -t:Rebuild -v:normal -p:NESDiagnosticLogging=true
+```
+
+```
+PRG ROM headroom: 1571 bytes used, 6 reserved for vectors, 31191 free of 32768
+CHR ROM headroom: 8192 bytes used, 0 reserved, 0 free of 8192
+```
+
+Padding counts as free. The default layout addresses at most 32 KB of PRG, so
+the PRG headroom line is omitted when `NESPrgBanks` is greater than `2`. With
+several `CHARS` segments, each one starts on an 8 KB boundary, so free CHR bytes
+can be split between banks. There is no CHR line when `NESChrBanks` is `0`, and
+neither line appears with `NESMmc3BankedLayout`.
+
 ### `NESOptimizeByteHelpers`
 
 Use private RAM parameter homes for proven non-reentrant byte helpers instead of
