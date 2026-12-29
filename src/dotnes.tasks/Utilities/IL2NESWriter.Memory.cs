@@ -169,11 +169,18 @@ partial class IL2NESWriter
         var rows = new Dictionary<int, int>();
         for (int call = 0; call < instructions.Length; call++)
         {
-            if (!IsNametableAddressCall(instructions[call]) || values.Inputs[call] is not { Length: 2 } inputs
-                || IsConstant(inputs[1]))
+            if (!IsNametableAddressCall(instructions[call]) || values.Inputs[call] is not { Length: 2 } inputs)
                 continue;
-            int row = inputs[0] >= 0 ? inputs[0] + 1 : FindMergedColumnEnd(call, values);
-            if (IsConstant(inputs[0]) ? !CombinesRuntimeValues(row, call) : MultiplySavesColumn(inputs[0], call))
+            int colEnd = LastConsumerBefore(values, inputs[0], call);
+            int rowEnd = LastConsumerBefore(values, inputs[1], call);
+            bool plainConstantCol = IsConstant(inputs[0]) && colEnd == inputs[0];
+            bool plainConstantRow = IsConstant(inputs[1]) && rowEnd == inputs[1];
+            if (plainConstantRow && colEnd == inputs[0])
+                continue;
+            int row = colEnd >= 0 ? colEnd + 1 : FindMergedColumnEnd(call, values);
+            if (plainConstantCol && !CombinesRuntimeValues(row, call) && rowEnd == inputs[1])
+                continue;
+            if (!plainConstantCol && MultiplySavesColumn(colEnd, call))
                 continue;
             if (row >= 0)
                 rows.Add(row, call);
@@ -181,6 +188,29 @@ partial class IL2NESWriter
         return rows;
 
         bool IsConstant(int producer) => producer >= 0 && instructions[producer].GetLdcValue() != null;
+
+        static int LastConsumerBefore(ILValueAnalysis values, int producer, int limit)
+        {
+            if (producer < 0)
+                return producer;
+            int last = producer;
+            var pending = new Stack<int>();
+            var visited = new HashSet<int> { producer };
+            pending.Push(producer);
+            while (pending.Count > 0)
+            {
+                int current = pending.Pop();
+                foreach (int consumer in values.Consumers[current])
+                {
+                    if (consumer >= limit || !visited.Add(consumer))
+                        continue;
+                    if (consumer > last)
+                        last = consumer;
+                    pending.Push(consumer);
+                }
+            }
+            return last;
+        }
 
         // The general paths keep a constant column safe unless an operator has a runtime right operand.
         bool CombinesRuntimeValues(int row, int call)

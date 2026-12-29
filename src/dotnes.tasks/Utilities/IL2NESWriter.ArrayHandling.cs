@@ -307,9 +307,20 @@ partial class IL2NESWriter
             {
                 Emit(Opcode.LDA, AddressMode.Absolute, (ushort)indexLocal.Address);
                 EmitMultiplyA(structSize);
-                Emit(Opcode.TAX, AddressMode.Implied);
+                bool saveOffsetOnStack = _numericValues != null
+                    && Index < _numericValues.Consumers.Length
+                    && _numericValues.Consumers[Index].Count == 1
+                    && _numericValues.Consumers[Index][0] is int consumer
+                    && Instructions[consumer].OpCode == ILOpCode.Stfld
+                    && _numericValues.Inputs[consumer].Length == 2
+                    && _numericValues.Inputs[consumer][0] == Index
+                    && !(consumer == Index + 2 && (Instructions[Index + 1].GetLdcValue() != null || Instructions[Index + 1].GetLdlocIndex() != null));
+                if (saveOffsetOnStack)
+                    Emit(Opcode.PHA, AddressMode.Implied);
+                else
+                    Emit(Opcode.TAX, AddressMode.Implied);
 
-                _pendingStructElement = new PendingStructElement(structType, ConstantBase: null, RuntimeIndex: true);
+                _pendingStructElement = new PendingStructElement(structType, ConstantBase: null, RuntimeIndex: true, OffsetOnHardwareStack: saveOffsetOnStack);
                 _structArrayBaseForRuntimeIndex = arrayBase;
             }
             else

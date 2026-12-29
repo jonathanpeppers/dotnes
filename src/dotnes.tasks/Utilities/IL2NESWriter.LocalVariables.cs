@@ -167,14 +167,19 @@ partial class IL2NESWriter
                 if (isNewAllocation) LocalCount += 1;
                 Emit(Opcode.STA, AddressMode.Absolute, (ushort)local.Address);
             }
-            if (local.IsWord && valueIsWord && producer >= 0
+            bool duplicatedRemainsOnStack = producer >= 0
                 && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
-                && outputs[outputs.Length - 1] == producer)
+                && outputs[outputs.Length - 1] == producer;
+            if (local.IsWord && valueIsWord && duplicatedRemainsOnStack)
             {
                 _runtimeValueInA = true;
                 _ushortInAX = true;
-                if (_dupPreservedUshortHi && Array.IndexOf(outputs, producer) == outputs.Length - 1)
+                if (_dupPreservedUshortHi && Array.IndexOf(_numericValues!.Outputs[Index], producer) == _numericValues.Outputs[Index].Length - 1)
                     _dupPreservedUshortHi = false;
+            }
+            else if (!local.IsWord && duplicatedRemainsOnStack)
+            {
+                _runtimeValueInA = true;
             }
             else
             {
@@ -241,6 +246,13 @@ partial class IL2NESWriter
                     Emit(Opcode.STA, AddressMode.Absolute, (ushort)local.Address);
                 }
                 _immediateInA = null;
+                if (_lastByteArrayLabel == null
+                    && producer >= 0
+                    && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                    && outputs[outputs.Length - 1] == producer)
+                {
+                    _runtimeValueInA = true;
+                }
             }
         }
         else if (local.Value <= ushort.MaxValue)
@@ -659,7 +671,11 @@ partial class IL2NESWriter
         Emit(Opcode.LDY, AddressMode.Immediate, checked((byte)ParameterOffset(argIndex)));
         Emit(Opcode.STA, AddressMode.IndirectIndexed, sp);
         Stack.Pop();
-        _accState = AccumulatorState.Empty;
+        int valueProducer = _numericValues?.Inputs[Index] is { Length: 1 } inputs ? inputs[0] : -1;
+        bool remainsOnStack = valueProducer >= 0
+            && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+            && outputs[outputs.Length - 1] == valueProducer;
+        _accState = remainsOnStack ? AccumulatorState.Runtime : AccumulatorState.Empty;
         _savedState = SavedValueState.None;
         _ntadrRuntimeResult = false;
         // Any live pad value crossing this store has already been materialized.

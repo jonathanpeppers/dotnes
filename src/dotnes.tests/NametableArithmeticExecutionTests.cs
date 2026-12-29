@@ -440,18 +440,136 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
             {
                 Entry[] entries = new Entry[2];
                 entries[0].Value = rows[0];
-                entries[1].Value = (byte)(y + rows[1]);
+                entries[0].Extra = 88;
+                byte i = peek(0x6000);
+                entries[i].Value = rows[1];
+                entries[i].Extra = (byte)(y + rows[0]);
                 Entry single = default;
                 single.Value = rows[1];
                 poke(0x6010, entries[0].Value);
-                poke(0x6011, entries[1].Value);
-                poke(0x6012, single.Value);
+                poke(0x6011, entries[0].Extra);
+                poke(0x6012, entries[1].Value);
+                poke(0x6013, entries[1].Extra);
+                poke(0x6014, single.Value);
             }
             static extern void test_stop();
-            struct Entry { public byte Value; }
-            """);
+            struct Entry { public byte Value; public byte Extra; }
+            """, cpu => cpu.Memory[0x6000] = 1);
 
-        Assert.Equal(new byte[] { 7, 16, 11 }, cpu.Memory[0x6010..0x6013]);
+        Assert.Equal(new byte[] { 7, 88, 11, 12, 11 }, cpu.Memory[0x6010..0x6015]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Fact]
+    public void NametableAddressWithAssignmentArgumentsPreservesValuesAndSideEffects()
+    {
+        var cpu = ExecuteProgram("""
+            byte x = peek(0x6000);
+            byte y = peek(0x6001);
+            ushort a1 = NTADR_A(x = 9, y);
+            byte x1 = x, y1 = y;
+
+            x = peek(0x6000);
+            ushort a2 = NTADR_A(x = 9, 5);
+            byte x2 = x;
+
+            y = peek(0x6002);
+            ushort a3 = NTADR_A(9, y = 5);
+            byte y3 = y;
+
+            ushort a4 = NTADR_A(x = 4, y = 6);
+            byte x4 = x, y4 = y;
+
+            ushort a5 = NTADR_A(++x, y);
+            byte x5 = x, y5 = y;
+
+            ushort a6 = NTADR_A(x, ++y);
+            byte x6 = x, y6 = y;
+
+            ushort a7 = NTADR_A(++x, ++y);
+            byte x7 = x, y7 = y;
+
+            poke(0x6010, (byte)a1); poke(0x6011, (byte)(a1 >> 8)); poke(0x6012, x1); poke(0x6013, y1);
+            poke(0x6014, (byte)a2); poke(0x6015, (byte)(a2 >> 8)); poke(0x6016, x2);
+            poke(0x6017, (byte)a3); poke(0x6018, (byte)(a3 >> 8)); poke(0x6019, y3);
+            poke(0x601A, (byte)a4); poke(0x601B, (byte)(a4 >> 8)); poke(0x601C, x4); poke(0x601D, y4);
+            poke(0x601E, (byte)a5); poke(0x601F, (byte)(a5 >> 8)); poke(0x6020, x5); poke(0x6021, y5);
+            poke(0x6022, (byte)a6); poke(0x6023, (byte)(a6 >> 8)); poke(0x6024, x6); poke(0x6025, y6);
+            poke(0x6026, (byte)a7); poke(0x6027, (byte)(a7 >> 8)); poke(0x6028, x7); poke(0x6029, y7);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """, cpu => new byte[] { 3, 5, 2 }.CopyTo(cpu.Memory, 0x6000));
+
+        // a1 = NTADR_A(9, 5) = $20A9, x=9, y=5
+        // a2 = NTADR_A(9, 5) = $20A9, x=9
+        // a3 = NTADR_A(9, 5) = $20A9, y=5
+        // a4 = NTADR_A(4, 6) = $20C4, x=4, y=6
+        // a5 = NTADR_A(5, 6) = $20C5, x=5, y=6
+        // a6 = NTADR_A(5, 7) = $20E5, x=5, y=7
+        // a7 = NTADR_A(6, 8) = $2106, x=6, y=8
+        Assert.Equal(new byte[]
+        {
+            0xA9, 0x20, 9, 5,
+            0xA9, 0x20, 9,
+            0xA9, 0x20, 5,
+            0xC4, 0x20, 4, 6,
+            0xC5, 0x20, 5, 6,
+            0xE5, 0x20, 5, 7,
+            0x06, 0x21, 6, 8,
+        }, cpu.Memory[0x6010..0x602A]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Fact]
+    public void StructElementFieldStoreWithAssignmentRhsPreservesIndexAndSideEffects()
+    {
+        var cpu = ExecuteProgram("""
+            Entry[] entries = new Entry[2];
+            entries[0].Value = 77;
+            entries[0].Extra = 88;
+            byte i = peek(0x6000);
+            entries[i].Value = ++i;
+
+            byte j = peek(0x6000);
+            entries[j].Extra = (j = 5);
+
+            byte k = peek(0x6000);
+            State.Counter = 9;
+            Entry[] entries2 = new Entry[2];
+            entries2[k].Value = ++State.Counter;
+
+            StoreArg(peek(0x6000), 4);
+
+            poke(0x6010, entries[0].Value);
+            poke(0x6011, entries[0].Extra);
+            poke(0x6012, entries[1].Value);
+            poke(0x6013, entries[1].Extra);
+            poke(0x6014, i);
+            poke(0x6015, j);
+            poke(0x6016, entries2[1].Value);
+            poke(0x6017, State.Counter);
+            test_stop();
+            while (true) ;
+
+            static void StoreArg(byte idx, byte val)
+            {
+                Entry[] local = new Entry[2];
+                local[0].Value = 99;
+                byte i = idx;
+                local[i].Value = ++val;
+                poke(0x6018, local[0].Value);
+                poke(0x6019, local[1].Value);
+                poke(0x601A, val);
+            }
+            static extern void test_stop();
+            struct Entry { public byte Value; public byte Extra; }
+            static class State { public static byte Counter; }
+            """, cpu => cpu.Memory[0x6000] = 1);
+
+        Assert.Equal(new byte[] { 77, 88, 2, 5, 2, 5, 10, 10, 99, 5, 5 }, cpu.Memory[0x6010..0x601B]);
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
         Assert.Equal(0xFD, cpu.SP);
     }

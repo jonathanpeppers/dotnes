@@ -484,7 +484,9 @@ partial class IL2NESWriter : NESWriter
         /// <summary>Base address for constant-index access; null for runtime-index access.</summary>
         ushort? ConstantBase,
         /// <summary>When true, X holds the runtime element offset; use AbsoluteX addressing.</summary>
-        bool RuntimeIndex
+        bool RuntimeIndex,
+        /// <summary>When true, the runtime element offset was pushed via PHA and must be popped into X at stfld.</summary>
+        bool OffsetOnHardwareStack = false
     );
 
     /// <summary>
