@@ -774,7 +774,7 @@ partial class Transpiler : IDisposable
                 var ca65 = new Ca65Assembler();
                 using (var reader = assemblyFile.OpenSource())
                 {
-                    var blocks = ca65.Assemble(reader);
+                    var blocks = ca65.Assemble(reader, assemblyFile.Path);
                     foreach (var block in blocks)
                     {
                         program.AddNativeBlock(block);

@@ -729,6 +729,50 @@ test:
         Assert.Equal("test", blocks[0].Label);
     }
 
+    [Theory]
+    [InlineData(@".segment ""CODE""
+test:
+.if(0)
+    .ifdef FOO
+        nop
+    .endif
+    nop
+.endif
+    rts
+", ".ifdef", "4")]
+    [InlineData(@".segment ""CODE""
+test:
+.if(0)
+    nop
+.elseif 1
+    nop
+.endif
+    rts
+", ".elseif", "6")]
+    public void Assemble_UnsupportedConditionalDirectiveInInactiveBranch_Throws(
+        string source,
+        string expectedDirective,
+        string expectedLine)
+    {
+        var asm = new Ca65Assembler();
+        var ex = Assert.Throws<NotSupportedException>(() => asm.Assemble(source));
+        Assert.Contains(expectedDirective, ex.Message);
+        Assert.Contains(expectedLine, ex.Message);
+    }
+
+    [Fact]
+    public void Assemble_UnsupportedDirective_IncludesSourceNameWhenAvailable()
+    {
+        const string sourceName = "audio/native.s";
+        const string source = ".segment \"CODE\"\n.align 256\n";
+        var asm = new Ca65Assembler();
+        using var reader = new StringReader(source);
+
+        var ex = Assert.Throws<NotSupportedException>(() => asm.Assemble(reader, sourceName));
+        Assert.Contains(sourceName, ex.Message);
+        Assert.Contains("line 2", ex.Message);
+    }
+
     [Fact]
     public void Assemble_ToleratedCompatibilityDirectives_Succeed()
     {

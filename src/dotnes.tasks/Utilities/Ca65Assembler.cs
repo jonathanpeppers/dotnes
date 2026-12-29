@@ -55,6 +55,23 @@ public class Ca65Assembler
         ".endscope",
     };
 
+    static readonly HashSet<string> UnsupportedConditionalDirectives = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".ifdef",
+        ".ifndef",
+        ".ifblank",
+        ".ifnblank",
+        ".ifconst",
+        ".ifnconst",
+        ".ifref",
+        ".ifnref",
+        ".ifp02",
+        ".ifp816",
+        ".ifpc",
+        ".elseif",
+        ".elsif",
+    };
+
     // Pass 1 intermediate: raw lines grouped by segment
     readonly List<AssemblyLine> _lines = new();
 
@@ -73,8 +90,13 @@ public class Ca65Assembler
     /// </summary>
     public List<Block> Assemble(TextReader reader)
     {
+        return Assemble(reader, null);
+    }
+
+    internal List<Block> Assemble(TextReader reader, string? sourceName)
+    {
         // Pass 1: Parse all lines, evaluate conditionals, compute label offsets
-        Pass1(reader);
+        Pass1(reader, sourceName);
 
         // Pass 2: Emit instructions and data with resolved labels
         Pass2();
@@ -96,18 +118,18 @@ public class Ca65Assembler
 
     #region Pass 1: Parse and compute sizes
 
-    void Pass1(TextReader reader)
+    void Pass1(TextReader reader, string? sourceName)
     {
         string? line;
         int lineNumber = 0;
         while ((line = reader.ReadLine()) != null)
         {
             lineNumber++;
-            ProcessLine(line, lineNumber);
+            ProcessLine(line, lineNumber, sourceName);
         }
     }
 
-    void ProcessLine(string rawLine, int lineNumber)
+    void ProcessLine(string rawLine, int lineNumber, string? sourceName)
     {
         // Strip comments (but not inside strings)
         var line = StripComment(rawLine).Trim();
@@ -119,6 +141,12 @@ public class Ca65Assembler
             HandleConditional(line);
             return;
         }
+
+        var directiveLine = TryParseLabel(line, out _, out string? directiveRest) ? directiveRest : line;
+        var directive = ExtractDirectiveName(directiveLine?.TrimStart() ?? "");
+        if (UnsupportedConditionalDirectives.Contains(directive))
+            throw CreateUnsupportedDirectiveException(directive, lineNumber, sourceName);
+
         if (!IsActive()) return;
 
         // Assignment: SYMBOL = expression
@@ -132,7 +160,7 @@ public class Ca65Assembler
         // Directives
         if (line.Length > 0 && line[0] == '.')
         {
-            HandleDirective(line, lineNumber);
+            HandleDirective(line, lineNumber, sourceName);
             return;
         }
 
@@ -141,7 +169,7 @@ public class Ca65Assembler
         {
             RegisterLabel(label!);
             if (!string.IsNullOrWhiteSpace(rest))
-                ProcessLine(rest!, lineNumber);
+                ProcessLine(rest!, lineNumber, sourceName);
             return;
         }
 
@@ -198,7 +226,7 @@ public class Ca65Assembler
             _lines.Add(new AssemblyLine(_currentSegment, AssemblyLineKind.Assignment, line, _lastGlobalLabel));
     }
 
-    void HandleDirective(string line, int lineNumber)
+    void HandleDirective(string line, int lineNumber, string? sourceName)
     {
         var directive = ExtractDirectiveName(line);
 
@@ -260,7 +288,14 @@ public class Ca65Assembler
         if (ToleratedDirectives.Contains(directive))
             return;
 
-        throw new NotSupportedException($"Unsupported ca65 directive '{directive}' on line {lineNumber}.");
+        throw CreateUnsupportedDirectiveException(directive, lineNumber, sourceName);
+    }
+
+    static NotSupportedException CreateUnsupportedDirectiveException(string directive, int lineNumber, string? sourceName)
+    {
+        string sourceDescription = string.IsNullOrEmpty(sourceName) ? "" : $" in source file '{sourceName}'";
+        return new NotSupportedException(
+            $"Unsupported ca65 directive '{directive}'{sourceDescription} on line {lineNumber}.");
     }
 
     static string ExtractDirectiveName(string line)

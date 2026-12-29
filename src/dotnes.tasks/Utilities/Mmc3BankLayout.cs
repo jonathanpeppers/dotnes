@@ -344,7 +344,7 @@ static class Mmc3BankLayout
             var assembler = new Ca65Assembler();
             List<Block> blocks;
             using (var reader = new StreamReader(File.OpenRead(asset.Path)))
-                blocks = assembler.Assemble(reader);
+                blocks = assembler.Assemble(reader, asset.Path);
             if (blocks.Count == 0)
                 throw new InvalidOperationException($"PRG bank asset '{asset.Path}' did not produce any code or data.");
 
