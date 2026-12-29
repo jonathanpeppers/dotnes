@@ -4,7 +4,7 @@ using Xunit.Abstractions;
 
 namespace dotnes.tests;
 
-public class RandomTests : RoslynTests
+public class RandomTests : ExecutionTests
 {
     public RandomTests(ITestOutputHelper output) : base(output) { }
 
@@ -75,5 +75,80 @@ public class RandomTests : RoslynTests
         // Should contain LDA #42 (0x2A) and JSR to srand
         Assert.Contains("A92A", hex); // LDA #$2A (42, low byte of seed)
         Assert.Matches("20[0-9A-F]{4}", hex); // JSR to srand
+    }
+
+    [Fact]
+    public void Rand_MatchesRand8ForSameSeed()
+    {
+        // The program calls only rand(), so rand8() has to be linked because of it
+        var rand = RandomSequence("rand");
+
+        Assert.Equal(RandomSequence("rand8"), rand);
+        Assert.Equal(rand.Length, rand.Distinct().Count());
+    }
+
+    [Fact]
+    public void Rand_AndRand8ShareTheSeed()
+    {
+        var cpu = ExecuteProgram(
+            """
+            set_rand(42);
+            poke(0x6000, rand());
+            poke(0x6001, rand8());
+            poke(0x6002, rand());
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """);
+        Assert.Equal(RandomSequence("rand8"), cpu.Memory[0x6000..0x6003]);
+    }
+
+    [Fact]
+    public void Rand_UserMethodNamedRand8IsKept()
+    {
+        byte expected = RandomSequence("rand8")[0];
+        var cpu = ExecuteProgram(
+            """
+            set_rand(42);
+            poke(0x6000, rand());
+            poke(0x6001, rand8());
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            static byte rand8() => 7;
+            """);
+        Assert.NotEqual(7, expected);
+        Assert.Equal(expected, cpu.Memory[0x6000]);
+        Assert.Equal(7, cpu.Memory[0x6001]);
+    }
+
+    byte[] RandomSequence(string method)
+    {
+        var cpu = ExecuteProgram(
+            $$"""
+            set_rand(42);
+            poke(0x6000, {{method}}());
+            poke(0x6001, {{method}}());
+            byte value = {{method}}();
+            poke(0x6002, value);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            """);
+        return cpu.Memory[0x6000..0x6003];
+    }
+
+    [Fact]
+    public void Rand_UserMethodWithSameNameIsKept()
+    {
+        var cpu = ExecuteProgram(
+            """
+            poke(0x6000, rand());
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            static byte rand() => 7;
+            """);
+        Assert.Equal(7, cpu.Memory[0x6000]);
     }
 }
