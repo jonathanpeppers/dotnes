@@ -37,6 +37,14 @@ public class RomHeadroomTests
     }
 
     [Fact]
+    public void DoesNotReportPrgHeadroomForMoreThanTwoBanks()
+    {
+        WriteHello(_logger, [Chars(3)], prgBanks: 4, chrBanks: 1);
+
+        Assert.Equal(["CHR ROM headroom: 3 bytes used, 0 reserved, 8189 free of 8192"], Headroom());
+    }
+
+    [Fact]
     public void BankedLayoutReportsNothing()
     {
         WriteHello(_logger, [Chars(3)], prgBanks: 2, chrBanks: 1, mapper: 4, mmc3BankedLayout: true);

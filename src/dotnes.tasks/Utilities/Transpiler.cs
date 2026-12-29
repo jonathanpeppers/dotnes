@@ -306,7 +306,9 @@ partial class Transpiler : IDisposable
         _logger.WriteLine($"ROM complete. Total size: {stream.Length} bytes");
         if (!_mmc3BankedLayout)
         {
-            _logger.WriteLine($"PRG ROM headroom: {prgUsed} bytes used, {vectorAddressesSize} reserved for vectors, {prgImage.Length - vectorAddressesSize - prgUsed} free of {prgImage.Length}");
+            if (_prgBanks <= 2)
+                _logger.WriteLine(
+                    $"PRG ROM headroom: {prgUsed} bytes used, {vectorAddressesSize} reserved for vectors, {prgImage.Length - vectorAddressesSize - prgUsed} free of {prgImage.Length}");
             if (chrImage.Length > 0)
                 _logger.WriteLine($"CHR ROM headroom: {chrUsed} bytes used, 0 reserved, {chrImage.Length - chrUsed} free of {chrImage.Length}");
         }
