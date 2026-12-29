@@ -28,7 +28,15 @@
   <ItemGroup>
     <ProjectReference Include="..\dotnes.tasks\dotnes.tasks.csproj" />
     <ProjectReference Include="..\neslib\neslib.csproj" />
+    <!-- Built only so CompilerCliTests can run it, from the path that the build reports -->
+    <ProjectReference Include="..\dotnes.compiler\dotnes.compiler.csproj" ReferenceOutputAssembly="false" OutputItemType="CompilerOutput" />
   </ItemGroup>
+
+  <Target Name="_AddCompilerPath" AfterTargets="ResolveProjectReferences" BeforeTargets="GetAssemblyAttributes">
+    <ItemGroup>
+      <AssemblyMetadata Include="CompilerPath" Value="@(CompilerOutput->'%(FullPath)')" />
+    </ItemGroup>
+  </Target>
 
   <!-- Source-link decompiler files (can't use ProjectReference because the decompiler
        includes the same ObjectModel/Utilities sources as dotnes.tasks, causing CS0433) -->

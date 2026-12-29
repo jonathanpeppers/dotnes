@@ -17,7 +17,7 @@ class ConsoleLogger : ILogger
     public void WriteError(string message)
     {
         Console.ForegroundColor = ConsoleColor.Red;
-        Console.WriteLine($"ERROR: {message}");
+        Console.Error.WriteLine($"ERROR: {message}");
         Console.ResetColor();
     }
 }
