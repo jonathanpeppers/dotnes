@@ -350,9 +350,17 @@ static class ArrayOperandLowering
 
             if (instruction.OpCode is ILOpCode.Ldelem_u1 or ILOpCode.Stelem_i1 or ILOpCode.Ldelema &&
                 inputs.Length >= 2 && inputs[0] >= 0 &&
-                instructions[inputs[0]].GetLdargIndex() is int arg &&
-                methodArrayParameters is not null && arg < methodArrayParameters.Length && methodArrayParameters[arg])
+                (storage.GetStorage(instructions, inputs[0]) == ArrayStorage.Parameter ||
+                 (instructions[inputs[0]].GetLdargIndex() is int arg &&
+                  methodArrayParameters is not null && arg < methodArrayParameters.Length && methodArrayParameters[arg])))
+            {
                 SelectInputs(i);
+                if (instruction.OpCode == ILOpCode.Ldelem_u1)
+                {
+                    SelectValueExpression(inputs[1]);
+                    selected.Add(i);
+                }
+            }
         }
 
         // A selected operand must be reloaded with every operand above it.

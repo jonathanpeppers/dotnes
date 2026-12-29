@@ -674,18 +674,9 @@ partial class IL2NESWriter
         if (MethodParamCount == 0)
             throw new InvalidOperationException("ldarg used but MethodParamCount is 0");
 
-        bool hasLocalInA = _lastLoadedLocalIndex.HasValue
-            && Stack.Count > 0
-            && (_numericValues == null || _numericValues.Outputs[Index].Length > 1)
-            && Locals.TryGetValue(_lastLoadedLocalIndex.Value, out var prevLocal)
-            && prevLocal.Address.HasValue
-            && !prevLocal.IsWord
-            && prevLocal.ArraySize == 0
-            && !(CurrentBlock is { Count: > 0 } blk && blk[blk.Count - 1].Opcode == Opcode.JSR
-                && blk[blk.Count - 1].Operand is LabelOperand pushLbl && pushLbl.Label is "pusha" or "pushax");
-        if ((_runtimeValueInA || hasLocalInA) && !LastLDA)
+        if (_runtimeValueInA && !LastLDA)
         {
-            // Save return value or loaded local to TEMP (not pusha — would shift arg offsets)
+            // Save return value to TEMP (not pusha — would shift arg offsets)
             Emit(Opcode.STA, AddressMode.ZeroPage, (byte)NESConstants.TEMP);
             _savedRuntimeToTemp = true;
         }

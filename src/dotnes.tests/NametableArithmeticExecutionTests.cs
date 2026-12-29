@@ -369,9 +369,13 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
             {
                 ushort a1 = NTADR_A(x, (byte)(y + rows[0]));
                 byte local = peek(0x6000);
+                byte idx = peek(0x6001);
+                byte[] alias = rows;
                 ushort a2 = NTADR_A(x, (byte)(local + rows[0]));
                 ushort a3 = NTADR_A(x, (byte)(rows[0] + rows[1]));
                 ushort a4 = NTADR_A(x, (byte)(9 - rows[0]));
+                ushort a5 = NTADR_A(x, (byte)(y + rows[idx + 1]));
+                ushort a6 = NTADR_A(x, (byte)(y + alias[0]));
                 byte s1 = (byte)(y + rows[1]);
                 byte s2 = (byte)(9 - rows[0]);
                 byte s3 = y;
@@ -384,18 +388,28 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
                 poke(0x6015, (byte)(a3 >> 8));
                 poke(0x6016, (byte)a4);
                 poke(0x6017, (byte)(a4 >> 8));
-                poke(0x6018, s1);
-                poke(0x6019, s2);
-                poke(0x601A, s3);
-                poke(0x601B, s4);
+                poke(0x6018, (byte)a5);
+                poke(0x6019, (byte)(a5 >> 8));
+                poke(0x601A, (byte)a6);
+                poke(0x601B, (byte)(a6 >> 8));
+                poke(0x601C, s1);
+                poke(0x601D, s2);
+                poke(0x601E, s3);
+                poke(0x601F, s4);
             }
             static extern void test_stop();
-            """, cpu => cpu.Memory[0x6000] = 4);
+            """, cpu =>
+        {
+            cpu.Memory[0x6000] = 4;
+            cpu.Memory[0x6001] = 0;
+        });
 
         // a1 = NTADR_A(3, 5+2=7) = $20E3
         // a2 = NTADR_A(3, 4+2=6) = $20C3
         // a3 = NTADR_A(3, 2+6=8) = $2103
         // a4 = NTADR_A(3, 9-2=7) = $20E3
+        // a5 = NTADR_A(3, 5+rows[0+1]=11) = $2163
+        // a6 = NTADR_A(3, 5+alias[0]=7) = $20E3
         // s1 = 11, s2 = 7, s3 = 5, s4 = 10
         Assert.Equal(new byte[]
         {
@@ -403,8 +417,10 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
             0xC3, 0x20,
             0x03, 0x21,
             0xE3, 0x20,
+            0x63, 0x21,
+            0xE3, 0x20,
             11, 7, 5, 10,
-        }, cpu.Memory[0x6010..0x601C]);
+        }, cpu.Memory[0x6010..0x6020]);
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
         Assert.Equal(0xFD, cpu.SP);
     }
