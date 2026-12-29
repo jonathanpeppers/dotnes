@@ -47,6 +47,31 @@ public class Ca65Assembler
     readonly List<Block> _dataBlocks = new();
     string? _pendingInlineLabel;
 
+    static readonly HashSet<string> ToleratedDirectives = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".proc",
+        ".endproc",
+        ".scope",
+        ".endscope",
+    };
+
+    static readonly HashSet<string> UnsupportedConditionalDirectives = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".ifdef",
+        ".ifndef",
+        ".ifblank",
+        ".ifnblank",
+        ".ifconst",
+        ".ifnconst",
+        ".ifref",
+        ".ifnref",
+        ".ifp02",
+        ".ifp816",
+        ".ifpc",
+        ".elseif",
+        ".elsif",
+    };
+
     // Pass 1 intermediate: raw lines grouped by segment
     readonly List<AssemblyLine> _lines = new();
 
@@ -65,8 +90,13 @@ public class Ca65Assembler
     /// </summary>
     public List<Block> Assemble(TextReader reader)
     {
+        return Assemble(reader, null);
+    }
+
+    internal List<Block> Assemble(TextReader reader, string? sourceName)
+    {
         // Pass 1: Parse all lines, evaluate conditionals, compute label offsets
-        Pass1(reader);
+        Pass1(reader, sourceName);
 
         // Pass 2: Emit instructions and data with resolved labels
         Pass2();
@@ -88,16 +118,18 @@ public class Ca65Assembler
 
     #region Pass 1: Parse and compute sizes
 
-    void Pass1(TextReader reader)
+    void Pass1(TextReader reader, string? sourceName)
     {
         string? line;
+        int lineNumber = 0;
         while ((line = reader.ReadLine()) != null)
         {
-            ProcessLine(line);
+            lineNumber++;
+            ProcessLine(line, lineNumber, sourceName);
         }
     }
 
-    void ProcessLine(string rawLine)
+    void ProcessLine(string rawLine, int lineNumber, string? sourceName)
     {
         // Strip comments (but not inside strings)
         var line = StripComment(rawLine).Trim();
@@ -109,6 +141,12 @@ public class Ca65Assembler
             HandleConditional(line);
             return;
         }
+
+        var directiveLine = TryParseLabel(line, out _, out string? directiveRest) ? directiveRest : line;
+        var directive = ExtractDirectiveName(directiveLine?.TrimStart() ?? "");
+        if (UnsupportedConditionalDirectives.Contains(directive))
+            throw CreateUnsupportedDirectiveException(directive, lineNumber, sourceName);
+
         if (!IsActive()) return;
 
         // Assignment: SYMBOL = expression
@@ -122,7 +160,7 @@ public class Ca65Assembler
         // Directives
         if (line.Length > 0 && line[0] == '.')
         {
-            HandleDirective(line);
+            HandleDirective(line, lineNumber, sourceName);
             return;
         }
 
@@ -131,7 +169,7 @@ public class Ca65Assembler
         {
             RegisterLabel(label!);
             if (!string.IsNullOrWhiteSpace(rest))
-                ProcessLine(rest!);
+                ProcessLine(rest!, lineNumber, sourceName);
             return;
         }
 
@@ -188,40 +226,40 @@ public class Ca65Assembler
             _lines.Add(new AssemblyLine(_currentSegment, AssemblyLineKind.Assignment, line, _lastGlobalLabel));
     }
 
-    void HandleDirective(string line)
+    void HandleDirective(string line, int lineNumber, string? sourceName)
     {
-        var lower = line.ToLowerInvariant();
+        var directive = ExtractDirectiveName(line);
 
-        if (lower.StartsWith(".segment"))
+        if (directive.Equals(".segment", StringComparison.OrdinalIgnoreCase))
         {
             // .segment "NAME"
-            int q1 = line.IndexOf('"');
-            int q2 = line.IndexOf('"', q1 + 1);
+            int q1 = line.IndexOf('"', directive.Length);
+            int q2 = q1 >= 0 ? line.IndexOf('"', q1 + 1) : -1;
             if (q1 >= 0 && q2 > q1)
                 _currentSegment = line.Substring(q1 + 1, q2 - q1 - 1).ToUpperInvariant();
             return;
         }
 
-        if (lower.StartsWith(".export"))
+        if (directive.Equals(".export", StringComparison.OrdinalIgnoreCase))
         {
-            var names = line.Substring(7).Trim();
+            var names = line.Substring(directive.Length).Trim();
             foreach (var name in names.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
                 _exports.Add(name.Trim());
             return;
         }
 
-        if (lower.StartsWith(".import"))
+        if (directive.Equals(".import", StringComparison.OrdinalIgnoreCase))
         {
-            var names = line.Substring(7).Trim();
+            var names = line.Substring(directive.Length).Trim();
             foreach (var name in names.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
                 _imports.Add(name.Trim());
             return;
         }
 
-        if (lower.StartsWith(".define"))
+        if (directive.Equals(".define", StringComparison.OrdinalIgnoreCase))
         {
             // .define NAME VALUE
-            var rest = line.Substring(7).Trim();
+            var rest = line.Substring(directive.Length).Trim();
             int space = rest.IndexOfAny(new char[] { ' ', '\t' });
             if (space > 0)
             {
@@ -238,13 +276,37 @@ public class Ca65Assembler
             return;
         }
 
-        if (lower.StartsWith(".byte") || lower.StartsWith(".word") || lower.StartsWith(".res") || lower.StartsWith(".addr"))
+        if (directive.Equals(".byte", StringComparison.OrdinalIgnoreCase) ||
+            directive.Equals(".word", StringComparison.OrdinalIgnoreCase) ||
+            directive.Equals(".res", StringComparison.OrdinalIgnoreCase) ||
+            directive.Equals(".addr", StringComparison.OrdinalIgnoreCase))
         {
             _lines.Add(new AssemblyLine(_currentSegment, AssemblyLineKind.Data, line, _lastGlobalLabel));
             return;
         }
 
-        // Ignore unknown directives (.proc, .endproc, .scope, etc.)
+        if (ToleratedDirectives.Contains(directive))
+            return;
+
+        throw CreateUnsupportedDirectiveException(directive, lineNumber, sourceName);
+    }
+
+    static NotSupportedException CreateUnsupportedDirectiveException(string directive, int lineNumber, string? sourceName)
+    {
+        string sourceDescription = string.IsNullOrEmpty(sourceName) ? "" : $" in source file '{sourceName}'";
+        return new NotSupportedException(
+            $"Unsupported ca65 directive '{directive}'{sourceDescription} on line {lineNumber}.");
+    }
+
+    static string ExtractDirectiveName(string line)
+    {
+        if (line.Length == 0 || line[0] != '.')
+            return string.Empty;
+
+        int i = 1;
+        while (i < line.Length && (char.IsLetterOrDigit(line[i]) || line[i] == '_'))
+            i++;
+        return line.Substring(0, i);
     }
 
     bool TryParseLabel(string line, out string? label, out string? rest)
@@ -301,25 +363,25 @@ public class Ca65Assembler
 
     bool IsConditionalDirective(string line)
     {
-        var trimmed = line.TrimStart();
-        if (trimmed.Length > 0 && trimmed[0] != '.') return false;
-        var lower = trimmed.ToLowerInvariant();
-        return lower.StartsWith(".if") || lower.StartsWith(".else") || lower.StartsWith(".endif");
+        var directive = ExtractDirectiveName(line.TrimStart());
+        return directive.Equals(".if", StringComparison.OrdinalIgnoreCase) ||
+               directive.Equals(".else", StringComparison.OrdinalIgnoreCase) ||
+               directive.Equals(".endif", StringComparison.OrdinalIgnoreCase);
     }
 
     void HandleConditional(string line)
     {
         var trimmed = line.TrimStart();
-        var lower = trimmed.ToLowerInvariant();
+        var directive = ExtractDirectiveName(trimmed);
 
-        if (lower.StartsWith(".endif"))
+        if (directive.Equals(".endif", StringComparison.OrdinalIgnoreCase))
         {
             if (_conditionalStack.Count > 0)
                 _conditionalStack.Pop();
             return;
         }
 
-        if (lower.StartsWith(".else"))
+        if (directive.Equals(".else", StringComparison.OrdinalIgnoreCase))
         {
             if (_conditionalStack.Count > 0)
             {
@@ -329,7 +391,7 @@ public class Ca65Assembler
             return;
         }
 
-        if (lower.StartsWith(".if"))
+        if (directive.Equals(".if", StringComparison.OrdinalIgnoreCase))
         {
             if (!IsActive())
             {
@@ -339,7 +401,7 @@ public class Ca65Assembler
             }
 
             // Extract condition expression — .if(expr) or .if expr
-            var rest = trimmed.Substring(3).TrimStart();
+            var rest = trimmed.Substring(directive.Length).TrimStart();
             // Remove opening paren if present
             if (rest.Length > 0 && rest[0] == '(' && rest.Length > 0 && rest[rest.Length - 1] == ')')
                 rest = rest.Substring(1, rest.Length - 2);
