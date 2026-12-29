@@ -213,10 +213,14 @@ partial class IL2NESWriter
                         _runtimeValueInA = true;
                         _ushortInAX = false;
                     }
-                    if (_runtimeValueInA)
+                    bool localInA = !LastLDA && _lastLoadedLocalIndex.HasValue
+                        && Locals.TryGetValue(_lastLoadedLocalIndex.Value, out var loadedLocal)
+                        && loadedLocal.Address != null;
+                    if (_runtimeValueInA || localInA)
                     {
                         Emit(Opcode.STA, AddressMode.Absolute, addr);
                         _runtimeValueInA = false;
+                        _lastLoadedLocalIndex = null;
                     }
                     else
                     {
@@ -362,14 +366,19 @@ partial class IL2NESWriter
             // The value to store was pushed by ldc before stfld
             int value = Stack.Count > 0 ? Stack.Pop() : 0;
 
+            bool localInA = !LastLDA && _lastLoadedLocalIndex.HasValue
+                && Locals.TryGetValue(_lastLoadedLocalIndex.Value, out var loadedLocal)
+                && loadedLocal.Address != null;
+
             if (stfldElement.RuntimeIndex)
             {
                 // Variable index: X holds element offset, use AbsoluteX
                 ushort fieldAddr = (ushort)(_structArrayBaseForRuntimeIndex + fieldOffset);
-                if (_runtimeValueInA)
+                if (_runtimeValueInA || localInA)
                 {
                     Emit(Opcode.STA, AddressMode.AbsoluteX, fieldAddr);
                     _runtimeValueInA = false;
+                    _lastLoadedLocalIndex = null;
                 }
                 else
                 {
@@ -382,10 +391,11 @@ partial class IL2NESWriter
             {
                 // Constant index: ConstantBase has the element base
                 ushort fieldAddr = (ushort)(stfldElement.ConstantBase!.Value + fieldOffset);
-                if (_runtimeValueInA)
+                if (_runtimeValueInA || localInA)
                 {
                     Emit(Opcode.STA, AddressMode.Absolute, fieldAddr);
                     _runtimeValueInA = false;
+                    _lastLoadedLocalIndex = null;
                 }
                 else
                 {
@@ -417,11 +427,15 @@ partial class IL2NESWriter
         // The value to store was pushed by ldc before stfld
         int value = Stack.Count > 0 ? Stack.Pop() : 0;
 
-        if (_runtimeValueInA)
+        bool localInA = !LastLDA && _lastLoadedLocalIndex.HasValue
+            && Locals.TryGetValue(_lastLoadedLocalIndex.Value, out var loadedLocal)
+            && loadedLocal.Address != null;
+        if (_runtimeValueInA || localInA)
         {
             // A has the runtime value — just store it
             Emit(Opcode.STA, AddressMode.Absolute, fieldAddr);
             _runtimeValueInA = false;
+            _lastLoadedLocalIndex = null;
         }
         else
         {

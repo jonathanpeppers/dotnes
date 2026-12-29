@@ -206,13 +206,16 @@ static class ArrayOperandLowering
             return true;
         }
 
+        static bool IsManagedPointer(ILInstruction instruction) =>
+            instruction.OpCode is ILOpCode.Ldelema or ILOpCode.Ldflda or ILOpCode.Ldsflda;
+
         void SelectInputs(int consumer)
         {
             foreach (int producer in analysis.Inputs[consumer])
             {
                 if (producer < 0 || analysis.Escapes[producer])
                     throw new ObjectModel.TranspileException("Array operands crossing unsupported control flow cannot be materialized.");
-                if (instructions[producer].OpCode == ILOpCode.Ldelema && instructions[producer].String == "Byte")
+                if (IsManagedPointer(instructions[producer]))
                     continue;
                 selected.Add(producer);
                 SelectArgumentOperands(producer);
@@ -412,7 +415,7 @@ static class ArrayOperandLowering
 
         void SelectValueExpression(int producer)
         {
-            if (instructions[producer].OpCode == ILOpCode.Ldind_u1)
+            if (instructions[producer].OpCode == ILOpCode.Ldind_u1 || IsManagedPointer(instructions[producer]))
                 return;
             SelectInputs(producer);
             foreach (int input in analysis.Inputs[producer])

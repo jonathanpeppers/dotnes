@@ -425,6 +425,37 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
         Assert.Equal(0xFD, cpu.SP);
     }
 
+    [Fact]
+    public void ArrayParameterReadStoresIntoStructFields()
+    {
+        var cpu = ExecuteProgram("""
+            byte[] rows = new byte[2];
+            rows[0] = 7;
+            rows[1] = 11;
+            Store(5, rows);
+            test_stop();
+            while (true) ;
+
+            static void Store(byte y, byte[] rows)
+            {
+                Entry[] entries = new Entry[2];
+                entries[0].Value = rows[0];
+                entries[1].Value = (byte)(y + rows[1]);
+                Entry single = default;
+                single.Value = rows[1];
+                poke(0x6010, entries[0].Value);
+                poke(0x6011, entries[1].Value);
+                poke(0x6012, single.Value);
+            }
+            static extern void test_stop();
+            struct Entry { public byte Value; }
+            """);
+
+        Assert.Equal(new byte[] { 7, 16, 11 }, cpu.Memory[0x6010..0x6013]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
     (Cpu6502 Cpu, List<ushort> Addresses, List<byte> Data) RunAndRecordPpu(string source)
     {
         var addressBytes = new List<byte>();
