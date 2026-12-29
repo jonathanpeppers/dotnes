@@ -1,7 +1,10 @@
 # Your first custom tile
 
 This walkthrough replaces one tile in a new project with your own 8×8 design
-and shows it on screen. All you need is a text editor.
+and shows it on screen. You need the .NET 11 SDK and a text editor.
+
+Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0)
+before starting; the generated project targets `net11.0`.
 
 ## 1. Create a project
 
@@ -113,6 +116,9 @@ dotnet run
 The cat face appears near the middle of a dark blue screen:
 
 ![A small cat face near the middle of a dark blue screen](custom-tile.png)
+
+If MesenCE cannot launch, build the ROM with `dotnet build` and open
+`bin/Debug/net11.0/mytile.nes` in another NES emulator.
 
 ## Make it your own
 
