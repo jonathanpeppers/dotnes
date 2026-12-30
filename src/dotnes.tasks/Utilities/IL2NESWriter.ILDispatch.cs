@@ -3311,6 +3311,7 @@ partial class IL2NESWriter
                         // vram_fill(value, count) — count is passed in A:X (16-bit).
                         EmitWordArgumentWidening(GetLastWordArgumentWidening(operand));
                         EmitWithLabel(Opcode.JSR, AddressMode.Absolute, operand);
+                        RestoreArgStackAdjustAfterCall(operand);
                         _immediateInA = null;
                         break;
                     case nameof(NESLib.vrambuf_put):
@@ -3512,6 +3513,7 @@ partial class IL2NESWriter
                             EmitWithLabel(Opcode.JSR, AddressMode.Absolute, $"_{operand}");
                         else
                             EmitWithLabel(Opcode.JSR, AddressMode.Absolute, operand);
+                        RestoreArgStackAdjustAfterCall(operand);
                         _immediateInA = null;
                         _pokeLastValue = null;
                         break;

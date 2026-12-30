@@ -203,24 +203,25 @@ public class SamplesTests : RoslynTests
                 """
                 A916
                 8D2503  ; STA M0001
-                A91F
+                A922
                 A286
                 202B82  ; JSR pal_bg
                 A220
                 A900
                 20D483  ; JSR vram_adr
                 AD2503
+                209385  ; JSR pusha
                 A203
                 A9C0
                 20DF83  ; JSR vram_fill
-                A9DF
+                A9E2
                 A285
-                20A685  ; JSR pushax
+                20A985  ; JSR pushax
                 A200
                 A940
                 204F83  ; JSR vram_write
                 208982  ; JSR ppu_on_all
-                4C2E85  ; JMP loop
+                4C3185  ; JMP loop
                 """);
     }
 
@@ -545,7 +546,7 @@ public class SamplesTests : RoslynTests
             """);
 
         Assert.Equal(
-            "A9168D2503A91FA286202B82A220A90020D483AD2503A203A9C020DF83A9DFA28520A685A200A940204F832089824C2E85",
+            "A9168D2503A922A286202B82A220A90020D483AD2503209385A203A9C020DF83A9E2A28520A985A200A940204F832089824C3185",
             Convert.ToHexString(bytes));
     }
 

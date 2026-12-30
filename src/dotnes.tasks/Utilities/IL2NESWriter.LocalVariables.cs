@@ -294,10 +294,30 @@ partial class IL2NESWriter
 
         if (_runtimeValueInA)
         {
-            // Don't emit LDX/LDA — the runtime value in A (and possibly X) must be preserved.
-            // The constant is tracked on the Stack for the next operation (AND, OR, XOR, Add, Sub, etc.)
-            Stack.Push(operand);
-            return;
+            if (IsDefaultCallArgPush())
+            {
+                if (_ushortInAX)
+                {
+                    EmitJSR("pushax");
+                    UsedMethods?.Add("pushax");
+                    _argStackAdjust += 2;
+                    _ushortInAX = false;
+                }
+                else
+                {
+                    EmitJSR("pusha");
+                    _argStackAdjust++;
+                }
+                _runtimeValueInA = false;
+                // Fall through to emit LDX/LDA #constant
+            }
+            else
+            {
+                // Don't emit LDX/LDA — the runtime value in A (and possibly X) must be preserved.
+                // The constant is tracked on the Stack for the next operation (AND, OR, XOR, Add, Sub, etc.)
+                Stack.Push(operand);
+                return;
+            }
         }
 
         // When A:X already hold a 16-bit value (from a word local load) and the next
@@ -312,6 +332,8 @@ partial class IL2NESWriter
         if (LastLDA)
         {
             EmitJSR("pusha");
+            if (IsDefaultCallArgPush())
+                _argStackAdjust++;
         }
         Emit(Opcode.LDX, AddressMode.Immediate, checked((byte)(operand >> 8)));
         Emit(Opcode.LDA, AddressMode.Immediate, checked((byte)(operand & 0xff)));
@@ -351,6 +373,8 @@ partial class IL2NESWriter
             // A:X holds a 16-bit value — push both bytes via pushax
             EmitJSR("pushax");
             UsedMethods?.Add("pushax");
+            if (IsDefaultCallArgPush())
+                _argStackAdjust += 2;
             _ushortInAX = false;
             _immediateInA = null;
             if (Instructions is not null && Index + 1 < Instructions.Length
@@ -362,9 +386,10 @@ partial class IL2NESWriter
             // Check if this constant is an argument for a multi-arg call that
             // uses the default call path. If so, push the runtime value to the
             // cc65 stack and emit the constant load instead of deferring.
-            if (ScanForUpcomingMultiArgCall() || IsNextCallToDefaultPathTarget())
+            if (IsDefaultCallArgPush())
             {
                 EmitJSR("pusha");
+                _argStackAdjust++;
                 _runtimeValueInA = false;
                 // Fall through to emit LDA #constant
             }
@@ -379,6 +404,8 @@ partial class IL2NESWriter
         else if (LastLDA)
         {
             EmitJSR("pusha");
+            if (IsDefaultCallArgPush())
+                _argStackAdjust++;
             _immediateInA = null;
         }
         if (DeferredByteArrayMode && _immediateInA.HasValue && _immediateInA.Value == operand)
@@ -406,7 +433,64 @@ partial class IL2NESWriter
     }
 
     internal static bool IsDefaultNesLibCallPathTarget(string? callTarget) =>
-        callTarget is nameof(rect_overlap) or nameof(sprite_overlap);
+        callTarget is nameof(rect_overlap) or nameof(sprite_overlap)
+            or nameof(pal_col) or nameof(pal_fade_to)
+            or nameof(get_ppu_addr) or nameof(get_at_addr)
+            or nameof(one_vram_buffer) or nameof(vram_fill)
+            or nameof(sfx_play);
+
+    bool IsClosureContextLoad(ILInstruction instruction) =>
+        instruction.OpCode is ILOpCode.Ldloca or ILOpCode.Ldloca_s or ILOpCode.Ldarga or ILOpCode.Ldarga_s
+        || (ClosureArgIndex >= 0 && NumericArgIndex(instruction) == ClosureArgIndex);
+
+    bool IsSimpleValueLoad(ILInstruction instruction)
+    {
+        if (IsClosureContextLoad(instruction))
+            return false;
+        return instruction.OpCode is ILOpCode.Ldloc_0 or ILOpCode.Ldloc_1
+            or ILOpCode.Ldloc_2 or ILOpCode.Ldloc_3 or ILOpCode.Ldloc_s or ILOpCode.Ldloc
+            or ILOpCode.Ldarg_0 or ILOpCode.Ldarg_1 or ILOpCode.Ldarg_2
+            or ILOpCode.Ldarg_3 or ILOpCode.Ldarg_s or ILOpCode.Ldarg
+            or ILOpCode.Ldc_i4_0 or ILOpCode.Ldc_i4_1 or ILOpCode.Ldc_i4_2
+            or ILOpCode.Ldc_i4_3 or ILOpCode.Ldc_i4_4 or ILOpCode.Ldc_i4_5
+            or ILOpCode.Ldc_i4_6 or ILOpCode.Ldc_i4_7 or ILOpCode.Ldc_i4_8
+            or ILOpCode.Ldc_i4 or ILOpCode.Ldc_i4_s or ILOpCode.Ldc_i4_m1
+            or ILOpCode.Ldsfld;
+    }
+
+    bool IsDefaultCallArgPush() => ScanForUpcomingMultiArgCall() || IsNextCallToDefaultPathTarget();
+
+    void RestoreArgStackAdjustAfterCall(string operand)
+    {
+        int popped = GetCalleePoppedStackBytes(operand);
+        if (popped > 0)
+            _argStackAdjust = Math.Max(0, _argStackAdjust - popped);
+    }
+
+    int GetCalleePoppedStackBytes(string operand)
+    {
+        if (!IsDefaultCallPathTarget(operand))
+            return 0;
+        int argCount = _reflectionCache.GetNumberOfArguments(operand);
+        if (argCount <= 1)
+            return 0;
+        if (Instructions != null && _numericValues?.Inputs[Index] is { Length: >= 2 } inputs)
+        {
+            int bytes = 0;
+            int lastPhysical = inputs.Length - 1;
+            while (lastPhysical >= 0 && inputs[lastPhysical] >= 0 && IsClosureContextLoad(Instructions[inputs[lastPhysical]]))
+                lastPhysical--;
+            for (int i = 0; i < lastPhysical; i++)
+            {
+                if (inputs[i] < 0 || IsClosureContextLoad(Instructions[inputs[i]]))
+                    continue;
+                var argType = NumericType(inputs[i]);
+                bytes += argType is PrimitiveTypeCode.UInt16 or PrimitiveTypeCode.Int16 ? 2 : 1;
+            }
+            return bytes;
+        }
+        return argCount - 1;
+    }
 
     /// <summary>
     /// Returns true if the label refers to a cc65 stack helper routine
@@ -466,32 +550,19 @@ partial class IL2NESWriter
         if (_nametableRows?.ContainsKey(Index + 1) == true)
             return false;
 
-        var nextOp = Instructions[Index + 1].OpCode;
-        bool nextIsLoad = nextOp is ILOpCode.Ldloc_0 or ILOpCode.Ldloc_1
-            or ILOpCode.Ldloc_2 or ILOpCode.Ldloc_3 or ILOpCode.Ldloc_s
-            or ILOpCode.Ldc_i4_0 or ILOpCode.Ldc_i4_1 or ILOpCode.Ldc_i4_2
-            or ILOpCode.Ldc_i4_3 or ILOpCode.Ldc_i4_4 or ILOpCode.Ldc_i4_5
-            or ILOpCode.Ldc_i4_6 or ILOpCode.Ldc_i4_7 or ILOpCode.Ldc_i4_8
-            or ILOpCode.Ldc_i4 or ILOpCode.Ldc_i4_s or ILOpCode.Ldc_i4_m1
-            or ILOpCode.Ldsfld;
-        if (!nextIsLoad)
+        if (!IsSimpleValueLoad(Instructions[Index + 1]))
             return false;
 
         int depth = 1;
         for (int scan = Index + 2; scan < Instructions.Length; scan++)
         {
-            var scanOp = Instructions[scan].OpCode;
+            var scanInstr = Instructions[scan];
+            var scanOp = scanInstr.OpCode;
             if (scanOp == ILOpCode.Call)
             {
-                return IsDefaultCallPathTarget(Instructions[scan].String);
+                return IsDefaultCallPathTarget(scanInstr.String);
             }
-            if (scanOp is ILOpCode.Ldloc_0 or ILOpCode.Ldloc_1
-                or ILOpCode.Ldloc_2 or ILOpCode.Ldloc_3 or ILOpCode.Ldloc_s
-                or ILOpCode.Ldc_i4_0 or ILOpCode.Ldc_i4_1 or ILOpCode.Ldc_i4_2
-                or ILOpCode.Ldc_i4_3 or ILOpCode.Ldc_i4_4 or ILOpCode.Ldc_i4_5
-                or ILOpCode.Ldc_i4_6 or ILOpCode.Ldc_i4_7 or ILOpCode.Ldc_i4_8
-                or ILOpCode.Ldc_i4 or ILOpCode.Ldc_i4_s or ILOpCode.Ldc_i4_m1
-                or ILOpCode.Ldsfld)
+            if (IsSimpleValueLoad(scanInstr))
             {
                 depth++;
                 continue;
@@ -506,11 +577,12 @@ partial class IL2NESWriter
                 if (depth <= 0) break;
                 continue;
             }
-            // ldelem_u1 consumes 2 (array ref + index) and produces 1 element.
+            // ldelem_u1/u2 consumes 2 (array ref + index) and produces 1 element.
             // The preceding loads already incremented depth for those 2, so net -1.
-            if (scanOp == ILOpCode.Ldelem_u1)
+            if (scanOp is ILOpCode.Ldelem_u1 or ILOpCode.Ldelem_u2)
             {
                 depth--;
+                if (depth <= 0) break;
                 continue;
             }
             // stloc consumes the top value (stores to a local variable).
@@ -521,6 +593,7 @@ partial class IL2NESWriter
                 or ILOpCode.Stloc_2 or ILOpCode.Stloc_3 or ILOpCode.Stloc_s)
             {
                 depth--;
+                if (depth < 0) break;
                 continue;
             }
             if (scanOp is ILOpCode.Conv_u1 or ILOpCode.Conv_i4
@@ -534,18 +607,23 @@ partial class IL2NESWriter
     }
 
     /// <summary>
-    /// Returns true if the very next IL instruction is a Call to a default-path target.
-    /// Used by WriteLdc to determine if a constant is the last arg before a call
-    /// (when _runtimeValueInA is true and the runtime value must be pushed first).
+    /// Returns true if the very next IL instruction (after any trivial conversions)
+    /// is a Call to a default-path target.
+    /// Used by load handlers to determine if a value is the last arg before a call
+    /// (when _runtimeValueInA is true and the preceding runtime value must be pushed first).
     /// </summary>
     bool IsNextCallToDefaultPathTarget()
     {
-        if (Instructions is null || Index + 1 >= Instructions.Length)
+        if (Instructions is null)
             return false;
-        var nextOp = Instructions[Index + 1].OpCode;
-        if (nextOp != ILOpCode.Call)
+        int scan = Index + 1;
+        while (scan < Instructions.Length && Instructions[scan].OpCode is ILOpCode.Conv_u1
+            or ILOpCode.Conv_i4 or ILOpCode.Conv_u2 or ILOpCode.Conv_i2
+            or ILOpCode.Conv_i1 or ILOpCode.Conv_u4)
+            scan++;
+        if (scan >= Instructions.Length || Instructions[scan].OpCode != ILOpCode.Call)
             return false;
-        return IsDefaultCallPathTarget(Instructions[Index + 1].String);
+        return IsDefaultCallPathTarget(Instructions[scan].String);
     }
 
     void WriteLdloc(Local local)
@@ -598,6 +676,8 @@ partial class IL2NESWriter
                 if (!needSaveUshort && (LastLDA || _runtimeValueInA))
                 {
                     EmitJSR("pusha");
+                    if (IsDefaultCallArgPush())
+                        _argStackAdjust++;
                     _savedConstantViaPusha = true;
                 }
                 Emit(Opcode.LDA, AddressMode.Absolute, (ushort)local.Address);
@@ -615,12 +695,23 @@ partial class IL2NESWriter
                 // it IS needed (A holds a value that will be clobbered by this LDA).
                 if (_runtimeValueInA && !LastLDA)
                 {
-                    Emit(Opcode.STA, AddressMode.ZeroPage, (byte)NESConstants.TEMP);
-                    _savedRuntimeToTemp = true;
+                    if (IsDefaultCallArgPush())
+                    {
+                        EmitJSR("pusha");
+                        _argStackAdjust++;
+                        _runtimeValueInA = false;
+                    }
+                    else
+                    {
+                        Emit(Opcode.STA, AddressMode.ZeroPage, (byte)NESConstants.TEMP);
+                        _savedRuntimeToTemp = true;
+                    }
                 }
                 else if (LastLDA)
                 {
                     EmitJSR("pusha");
+                    if (IsDefaultCallArgPush())
+                        _argStackAdjust++;
                     _savedConstantViaPusha = true;
                 }
                 Emit(Opcode.LDA, AddressMode.Absolute, (ushort)local.Address);
@@ -632,11 +723,15 @@ partial class IL2NESWriter
                 if (ScanForUpcomingMultiArgCall())
                 {
                     EmitJSR("pusha");
+                    _argStackAdjust++;
+                    _runtimeValueInA = false;
                 }
             }
             else if (local.Value <= ushort.MaxValue)
             {
                 EmitJSR("pusha");
+                if (IsDefaultCallArgPush())
+                    _argStackAdjust++;
                 Emit(Opcode.LDA, AddressMode.Absolute, (ushort)local.Address);
                 Emit(Opcode.LDX, AddressMode.Absolute, (ushort)(local.Address + 1));
                 _immediateInA = null;
@@ -690,11 +785,28 @@ partial class IL2NESWriter
         if (MethodParamCount == 0)
             throw new InvalidOperationException("ldarg used but MethodParamCount is 0");
 
-        if (_runtimeValueInA && !LastLDA)
+        if (_ushortInAX && IsDefaultCallArgPush())
         {
-            // Save return value to TEMP (not pusha — would shift arg offsets)
-            Emit(Opcode.STA, AddressMode.ZeroPage, (byte)NESConstants.TEMP);
-            _savedRuntimeToTemp = true;
+            EmitJSR("pushax");
+            UsedMethods?.Add("pushax");
+            _argStackAdjust += 2;
+            _ushortInAX = false;
+            _runtimeValueInA = false;
+        }
+        else if (_runtimeValueInA && !LastLDA)
+        {
+            if (IsDefaultCallArgPush())
+            {
+                EmitJSR("pusha");
+                _argStackAdjust++;
+                _runtimeValueInA = false;
+            }
+            else
+            {
+                // Save return value to TEMP (not pusha — would shift arg offsets)
+                Emit(Opcode.STA, AddressMode.ZeroPage, (byte)NESConstants.TEMP);
+                _savedRuntimeToTemp = true;
+            }
         }
         else if (LastLDA)
         {
@@ -728,5 +840,12 @@ partial class IL2NESWriter
         _runtimeValueInA = true;
         _lastLoadedLocalIndex = null;
         Stack.Push(0); // placeholder for runtime value
+
+        if (!isArray && ScanForUpcomingMultiArgCall())
+        {
+            EmitJSR("pusha");
+            _argStackAdjust++;
+            _runtimeValueInA = false;
+        }
     }
 }

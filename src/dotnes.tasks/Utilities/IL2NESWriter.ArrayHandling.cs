@@ -642,6 +642,7 @@ partial class IL2NESWriter
                 if (ScanForUpcomingMultiArgCall())
                 {
                     EmitJSR("pusha");
+                    _argStackAdjust++;
                     _immediateInA = null;
                 }
                 return;
@@ -733,6 +734,8 @@ partial class IL2NESWriter
                 if (lastInstr.Opcode == Opcode.LDA && lastInstr.Mode == AddressMode.Immediate)
                 {
                     EmitJSR("pusha");
+                    if (IsDefaultCallArgPush())
+                        _argStackAdjust++;
                 }
             }
 
@@ -744,6 +747,7 @@ partial class IL2NESWriter
             if (ScanForUpcomingMultiArgCall())
             {
                 EmitJSR("pusha");
+                _argStackAdjust++;
                 _immediateInA = null;
             }
             return;
@@ -765,6 +769,7 @@ partial class IL2NESWriter
                 if (ScanForUpcomingMultiArgCall())
                 {
                     EmitJSR("pusha");
+                    _argStackAdjust++;
                     _runtimeValueInA = false;
                 }
                 return;
@@ -805,6 +810,7 @@ partial class IL2NESWriter
         if (ScanForUpcomingMultiArgCall())
         {
             EmitJSR("pusha");
+            _argStackAdjust++;
             _runtimeValueInA = false;
         }
     }

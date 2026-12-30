@@ -206,6 +206,15 @@ static class ArrayOperandLowering
             return true;
         }
 
+        bool DirectParameterRead(int read, int[] inputs) =>
+            read >= 2 && read + 1 < instructions.Length
+            && inputs.SequenceEqual([read - 2, read - 1])
+            && (Simple(inputs[1]) || instructions[inputs[1]].GetLdargIndex() != null)
+            && analysis.Outputs[read].Length == 1 && !analysis.Escapes[read]
+            && analysis.Consumers[read].SequenceEqual([read + 1])
+            && analysis.Inputs[read + 1].SequenceEqual([read])
+            && !ILBranchTargets.HasEntryAfter(instructions, read - 2, read + 1);
+
         static bool IsManagedPointer(ILInstruction instruction) =>
             instruction.OpCode is ILOpCode.Ldelema or ILOpCode.Ldflda or ILOpCode.Ldsflda;
 
@@ -347,7 +356,7 @@ static class ArrayOperandLowering
             else if (instruction.OpCode == ILOpCode.Call &&
                 instruction.String is nameof(NES.NESLib.multi_vram_buffer_horz) or nameof(NES.NESLib.multi_vram_buffer_vert))
             {
-                // IL2NESWriter.EmitMultiVramBufferCall reloads each argument from a simple source.
+                // EmitMultiVramBufferCall stages the evaluated array, length, and address for cc65.
                 SelectInputs(i);
             }
 
@@ -355,7 +364,8 @@ static class ArrayOperandLowering
                 inputs.Length >= 2 && inputs[0] >= 0 &&
                 (storage.GetStorage(instructions, inputs[0]) == ArrayStorage.Parameter ||
                  (instructions[inputs[0]].GetLdargIndex() is int arg &&
-                  methodArrayParameters is not null && arg < methodArrayParameters.Length && methodArrayParameters[arg])))
+                  methodArrayParameters is not null && arg < methodArrayParameters.Length && methodArrayParameters[arg]))
+                && (instruction.OpCode != ILOpCode.Ldelem_u1 || !DirectParameterRead(i, inputs)))
             {
                 SelectInputs(i);
                 if (instruction.OpCode == ILOpCode.Ldelem_u1)

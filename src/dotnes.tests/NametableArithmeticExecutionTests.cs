@@ -279,22 +279,107 @@ public class NametableArithmeticExecutionTests(ITestOutputHelper output) : Execu
     }
 
     [Theory]
-    [InlineData("one_vram_buffer((byte)'B', NTADR_A(x, 2));", 0x2041)]
-    [InlineData("one_vram_buffer((byte)'B', NTADR_A(x, (byte)(y + 1)));", 0x2081)]
-    public void OuterCallPushaBeforeNametableAddressIsNotConsumed(string body, int expected)
+    [InlineData("one_vram_buffer((byte)'B', NTADR_A(x, 2));", 0x2041, (byte)'B')]
+    [InlineData("one_vram_buffer((byte)'B', NTADR_A(x, (byte)(z + 1)));", 0x2061, (byte)'B')]
+    [InlineData("one_vram_buffer(y, NTADR_A(x, z));", 0x2041, 5)]
+    [InlineData("one_vram_buffer(y, NTADR_A(x, (byte)(z + 1)));", 0x2061, 5)]
+    [InlineData("one_vram_buffer(y, NTADR_A(1, 2));", 0x2041, 5)]
+    [InlineData("one_vram_buffer(y, NTADR_A(x, y = z));", 0x2041, 5)]
+    [InlineData("one_vram_buffer(y, 0x2041);", 0x2041, 5)]
+    [InlineData("one_vram_buffer((byte)(y + 1), NTADR_A(x, z));", 0x2041, 6)]
+    [InlineData("one_vram_buffer((byte)(y + 1), 0x2041);", 0x2041, 6)]
+    public void OuterCallPushaBeforeNametableAddressIsNotConsumed(string body, int expected, byte data)
     {
         var cpu = ExecuteProgram($$"""
             clear_vram_buffer();
-            Draw(1, 3);
+            Draw(1, 5, 2);
             test_stop();
             while (true) ;
 
-            static void Draw(byte x, byte y) { {{body}} }
+            static void Draw(byte x, byte y, byte z) { {{body}} }
             static extern void test_stop();
             """);
 
         // one_vram_buffer writes [hi, lo, data, 0xFF] to VRAM_BUF ($0100)
-        Assert.Equal(new byte[] { (byte)(expected >> 8), (byte)expected, (byte)'B', 0xFF }, cpu.Memory[0x100..0x104]);
+        Assert.Equal(new byte[] { (byte)(expected >> 8), (byte)expected, data, 0xFF }, cpu.Memory[0x100..0x104]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Theory]
+    [InlineData("vram_fill(y, NTADR_A(x, z));", 0x2041, 5)]
+    [InlineData("vram_fill(y, (ushort)(NTADR_A(x, z) & 7));", 1, 5)]
+    [InlineData("vram_fill(y, (ushort)(NTADR_A(x, (byte)(z + 1)) & 7));", 1, 5)]
+    [InlineData("vram_fill(y, (ushort)(NTADR_A(x, y = z) & 7));", 1, 5)]
+    [InlineData("vram_fill(y, z);", 2, 5)]
+    [InlineData("vram_fill(y, 4);", 4, 5)]
+    [InlineData("vram_fill(y, 0x0104);", 0x0104, 5)]
+    [InlineData("vram_fill((byte)(y + 1), 0x0104);", 0x0104, 6)]
+    [InlineData("byte tile = y; vram_fill(tile, 3);", 3, 5)]
+    public void VramFillPreservesRuntimeTileAndStack(string body, int expectedCount, byte expectedTile)
+    {
+        var (cpu, _, data) = RunAndRecordPpu($$"""
+            Draw(1, 5, 2);
+            test_stop();
+            while (true) ;
+
+            static void Draw(byte x, byte y, byte z)
+            {
+                {{body}}
+                poke(0x6100, x);
+                poke(0x6101, z);
+            }
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(Enumerable.Repeat(expectedTile, expectedCount), data);
+        Assert.Equal(new byte[] { 1, 2 }, cpu.Memory[0x6100..0x6102]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
+    [Fact]
+    public void DefaultNesLibMultiArgCallsPreserveArgumentsAndParamOffsets()
+    {
+        var cpu = ExecuteProgram("""
+            clear_vram_buffer();
+            Exercise(1, 64, 32);
+            test_stop();
+            while (true) ;
+
+            static void Exercise(byte a, byte b, byte c)
+            {
+                byte[] idx = new byte[2];
+                idx[0] = 3;
+                pal_col(a, b);
+                poke(0x6100, c);
+                pal_col(0, c);
+                pal_col(idx[0], c);
+                pal_col(2, (byte)NTADR_A(a, 2));
+                poke(0x6101, a);
+                ushort ppu = get_ppu_addr(0, 24, 16);
+                poke(0x6102, (byte)ppu);
+                poke(0x6103, (byte)(ppu >> 8));
+                poke(0x6104, b);
+                ushort at = get_at_addr(a, b, c);
+                poke(0x6105, (byte)at);
+                poke(0x6106, (byte)(at >> 8));
+                poke(0x6107, a);
+                one_vram_buffer(b, get_ppu_addr(0, 24, c));
+                poke(0x6108, a);
+                poke(0x6109, c);
+            }
+            static extern void test_stop();
+            """);
+
+        Assert.Equal(32, cpu.Memory[NESConstants.PAL_BUF + 0]);
+        Assert.Equal(64, cpu.Memory[NESConstants.PAL_BUF + 1]);
+        Assert.Equal(0x41, cpu.Memory[NESConstants.PAL_BUF + 2]);
+        Assert.Equal(32, cpu.Memory[NESConstants.PAL_BUF + 3]);
+        // get_ppu_addr(0, 24, 16) = $2043, get_at_addr(1, 64, 32) = $27CA
+        Assert.Equal(new byte[] { 32, 1, 0x43, 0x20, 64, 0xCA, 0x27, 1, 1, 32 }, cpu.Memory[0x6100..0x610A]);
+        // one_vram_buffer(64, get_ppu_addr(0, 24, 32) = $2083) -> [0x20, 0x83, 64, 0xFF]
+        Assert.Equal(new byte[] { 0x20, 0x83, 64, 0xFF }, cpu.Memory[0x100..0x104]);
         Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
         Assert.Equal(0xFD, cpu.SP);
     }

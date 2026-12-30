@@ -129,15 +129,18 @@ partial class IL2NESWriter
         {
             EmitJSR("pushax");
             UsedMethods?.Add("pushax");
+            if (IsDefaultCallArgPush())
+                _argStackAdjust += 2;
             _ushortInAX = false;
         }
         else if (_runtimeValueInA && !LastLDA)
         {
             // When loading args for a default-path call, push to cc65 stack
             // instead of saving to TEMP (which only holds one value).
-            if (ScanForUpcomingMultiArgCall() || IsNextCallToDefaultPathTarget())
+            if (IsDefaultCallArgPush())
             {
                 EmitJSR("pusha");
+                _argStackAdjust++;
                 _runtimeValueInA = false;
             }
             else
@@ -149,6 +152,8 @@ partial class IL2NESWriter
         else if (LastLDA)
         {
             EmitJSR("pusha");
+            if (IsDefaultCallArgPush())
+                _argStackAdjust++;
         }
 
         if (isWord)
@@ -172,6 +177,7 @@ partial class IL2NESWriter
         if (!isWord && ScanForUpcomingMultiArgCall())
         {
             EmitJSR("pusha");
+            _argStackAdjust++;
             _runtimeValueInA = false;
         }
     }
