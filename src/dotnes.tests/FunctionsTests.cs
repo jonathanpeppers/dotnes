@@ -247,14 +247,30 @@ public class FunctionsTests : RoslynTests
         Assert.Contains($"'{symbol}'", ex.Message);
     }
 
-    [Fact]
-    public void FamiToneControlMissingFromTheDriverNamesTheMissingSymbol()
+    [Theory]
+    [InlineData(".export _music_play,_music_stop")]
+    [InlineData(".export _music_play,_music_stop,_music_pause")]
+    public void FamiToneControlMissingFromTheDriverNamesTheMissingSymbol(string exports)
     {
-        using var driver = DriverFile(FamiToneDriver.Replace("_music_play,_music_stop,_music_pause", "_music_play,_music_stop")
+        // An export without a definition is missing too
+        using var driver = DriverFile(FamiToneDriver.Replace(".export _music_play,_music_stop,_music_pause", exports)
             .Replace("_music_pause=FamiToneMusicPause", ""));
         var ex = Assert.Throws<TranspileException>(() => BuildProgram(
             "music_play(0); music_pause(true); while (true) ;", out _, [driver]));
         Assert.Contains("'_music_pause'", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("_music_stop=FamiToneMusicStop\nFamiToneMusicStop:\n    rts")]
+    [InlineData("_music_stop:\n    rts")]
+    [InlineData("FamiToneInit:\n    lda #0\n_music_stop:\n    rts")]
+    public void FamiToneControlDefinedWithoutAnExportIsCalled(string source)
+    {
+        using var driver = DriverFile(source);
+        using var transpiler = BuildProgram("music_stop(); while (true) ;", out var program, [driver]);
+        Assert.Equal(["_music_stop"], CalledLabels(program.GetBlock("main")!));
+        Assert.Contains("_music_stop", program.GetLabels().Keys);
+        Assert.NotEmpty(program.ToBytes());
     }
 
     [Fact]

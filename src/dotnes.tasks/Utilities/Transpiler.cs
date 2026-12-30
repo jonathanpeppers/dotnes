@@ -779,7 +779,7 @@ partial class Transpiler : IDisposable
         int externBlocksTotalSize = 0;
         bool hasNativeCode = _prgBankAssets.Count > 0;
         var famiToneControls = UsedMethods.Where(IsFamiToneControl).OrderBy(name => name, StringComparer.Ordinal).ToArray();
-        var nativeExports = new HashSet<string>(StringComparer.Ordinal);
+        var nativeLabels = new HashSet<string>(StringComparer.Ordinal);
         if (ExternMethods.Count > 0 || famiToneControls.Length > 0)
         {
             foreach (var assemblyFile in _assemblyFiles)
@@ -791,13 +791,13 @@ partial class Transpiler : IDisposable
                     foreach (var block in blocks)
                     {
                         program.AddNativeBlock(block);
+                        if (famiToneControls.Length > 0)
+                            nativeLabels.UnionWith(DefinedLabels(block));
                         hasNativeCode = true;
                         externBlocksTotalSize += block.Size;
                         _logger.WriteLine($"Extern block '{block.Label}': {block.Size} bytes");
                     }
                 }
-
-                nativeExports.UnionWith(ca65.Exports);
 
                 // Register label aliases from the assembler (e.g., _famitone_init=FamiToneInit)
                 // Import symbols from the assembly that need to resolve to dotnes built-ins
@@ -811,9 +811,9 @@ partial class Transpiler : IDisposable
         foreach (string method in famiToneControls)
         {
             string symbol = $"_{method}";
-            if (!nativeExports.Contains(symbol) && program.GetBlock(symbol) is null)
+            if (!nativeLabels.Contains(symbol))
                 throw new TranspileException(
-                    $"'{method}' needs a linked FamiTone2 driver, but no assembly file exports '{symbol}'. " +
+                    $"'{method}' needs a linked FamiTone2 driver, but no assembly file defines '{symbol}'. " +
                     "Add the driver's .s file to the project.");
         }
 
