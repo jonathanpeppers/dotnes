@@ -5,6 +5,12 @@ namespace dotnes;
 
 partial class Transpiler
 {
+    /// <summary>
+    /// NESLib methods that control FamiTone2 music. The linked driver implements them (cc65 convention: _name).
+    /// </summary>
+    internal static bool IsFamiToneControl(string method) =>
+        method is nameof(NESLib.music_play) or nameof(NESLib.music_pause) or nameof(NESLib.music_stop);
+
     void ValidateNativeRenderer(ILInstruction[] instructions)
     {
         foreach (var instruction in instructions.Concat(UserMethods.Values.SelectMany(body => body)))

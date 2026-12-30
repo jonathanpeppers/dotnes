@@ -778,7 +778,9 @@ partial class Transpiler : IDisposable
         // Parse and add extern code blocks from .s assembly files using ca65 assembler
         int externBlocksTotalSize = 0;
         bool hasNativeCode = _prgBankAssets.Count > 0;
-        if (ExternMethods.Count > 0)
+        var famiToneControls = UsedMethods.Where(IsFamiToneControl).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+        var nativeExports = new HashSet<string>(StringComparer.Ordinal);
+        if (ExternMethods.Count > 0 || famiToneControls.Length > 0)
         {
             foreach (var assemblyFile in _assemblyFiles)
             {
@@ -795,6 +797,8 @@ partial class Transpiler : IDisposable
                     }
                 }
 
+                nativeExports.UnionWith(ca65.Exports);
+
                 // Register label aliases from the assembler (e.g., _famitone_init=FamiToneInit)
                 // Import symbols from the assembly that need to resolve to dotnes built-ins
                 foreach (var importName in ca65.Imports)
@@ -802,6 +806,15 @@ partial class Transpiler : IDisposable
                     _logger.WriteLine($"Assembly import: {importName}");
                 }
             }
+        }
+
+        foreach (string method in famiToneControls)
+        {
+            string symbol = $"_{method}";
+            if (!nativeExports.Contains(symbol) && program.GetBlock(symbol) is null)
+                throw new TranspileException(
+                    $"'{method}' needs a linked FamiTone2 driver, but no assembly file exports '{symbol}'. " +
+                    "Add the driver's .s file to the project.");
         }
 
         // Get local count from writer

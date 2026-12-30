@@ -181,6 +181,82 @@ public class FunctionsTests : RoslynTests
         }
     }
 
+    const string FamiToneDriver = """
+        .export _music_play,_music_stop,_music_pause
+        _music_play=FamiToneMusicPlay
+        _music_stop=FamiToneMusicStop
+        _music_pause=FamiToneMusicPause
+        FamiToneMusicPlay:
+            sta $0301
+            rts
+        FamiToneMusicStop:
+            inc $0302
+            rts
+        FamiToneMusicPause:
+            sta $0303
+            rts
+        """;
+
+    static AssemblyReader DriverFile(string source) => new(new StringReader(source));
+
+    static IEnumerable<string> CalledLabels(Block main) => main.InstructionsWithLabels
+        .Where(i => i.Instruction.Opcode == Opcode.JSR)
+        .Select(i => i.Instruction.Operand)
+        .OfType<LabelOperand>()
+        .Select(operand => operand.Label);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("static extern void music_play(byte song); static extern void music_pause(bool pause); static extern void music_stop();")]
+    public void FamiToneControlsCallTheLinkedDriver(string externs)
+    {
+        using var driver = DriverFile(FamiToneDriver);
+        using var transpiler = BuildProgram(
+            $"""
+            {externs}
+            music_play(2);
+            music_pause(true);
+            music_pause(false);
+            music_stop();
+            while (true) ;
+            """, out var program, [driver]);
+
+        var main = program.GetBlock("main")!;
+        Assert.Equal(["_music_play", "_music_pause", "_music_pause", "_music_stop"], CalledLabels(main));
+
+        // The argument is in A at each call
+        var instructions = main.InstructionsWithLabels.Select(i => i.Instruction).ToArray();
+        var arguments = Enumerable.Range(1, instructions.Length - 1)
+            .Where(i => instructions[i].Opcode == Opcode.JSR && instructions[i - 1].Opcode == Opcode.LDA)
+            .Select(i => instructions[i - 1]);
+        Assert.Equal([Asm.LDA(2), Asm.LDA(1), Asm.LDA(0)], arguments);
+
+        var labels = program.GetLabels();
+        Assert.Equal(labels["FamiToneMusicPlay"], labels["_music_play"]);
+        Assert.Equal(labels["FamiToneMusicPause"], labels["_music_pause"]);
+        Assert.Equal(labels["FamiToneMusicStop"], labels["_music_stop"]);
+    }
+
+    [Theory]
+    [InlineData("music_play(0)", "_music_play")]
+    [InlineData("music_pause(true)", "_music_pause")]
+    [InlineData("music_stop()", "_music_stop")]
+    public void FamiToneControlWithoutADriverNamesTheMissingSymbol(string call, string symbol)
+    {
+        var ex = Assert.Throws<TranspileException>(() => BuildProgram($"{call}; while (true) ;", out _));
+        Assert.Contains($"'{symbol}'", ex.Message);
+    }
+
+    [Fact]
+    public void FamiToneControlMissingFromTheDriverNamesTheMissingSymbol()
+    {
+        using var driver = DriverFile(FamiToneDriver.Replace("_music_play,_music_stop,_music_pause", "_music_play,_music_stop")
+            .Replace("_music_pause=FamiToneMusicPause", ""));
+        var ex = Assert.Throws<TranspileException>(() => BuildProgram(
+            "music_play(0); music_pause(true); while (true) ;", out _, [driver]));
+        Assert.Contains("'_music_pause'", ex.Message);
+    }
+
     [Fact]
     public void ThreeParameterFunction()
     {

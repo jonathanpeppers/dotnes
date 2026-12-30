@@ -3508,8 +3508,10 @@ partial class IL2NESWriter
                             }
                         }
                         EmitWordArgumentWidening(lastArgWidening);
-                        // Emit JSR — extern methods use cc65 _prefix convention
-                        if (ExternMethodNames.Contains(operand))
+                        // Emit JSR — extern methods, and the FamiTone2 controls that a linked
+                        // driver implements, use cc65 _prefix convention
+                        if (ExternMethodNames.Contains(operand) || Transpiler.IsFamiToneControl(operand)
+                            && !UserMethodNames.Contains(operand))
                             EmitWithLabel(Opcode.JSR, AddressMode.Absolute, $"_{operand}");
                         else
                             EmitWithLabel(Opcode.JSR, AddressMode.Absolute, operand);
