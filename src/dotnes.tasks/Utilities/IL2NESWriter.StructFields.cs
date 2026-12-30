@@ -55,9 +55,16 @@ partial class IL2NESWriter
                 Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
 
                 // A duplicated assignment value is still in A:X after STA/STX.
-                if (isNametableAddressInAX && _numericValues?.Outputs[Index] is { Length: > 0 } outputs && outputs[outputs.Length - 1] == valueProducer)
+                if ((isNametableAddressInAX || (_runtimeValueInA && _ushortInAX))
+                    && valueProducer >= 0
+                    && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                    && outputs[outputs.Length - 1] == valueProducer)
                 {
-                    remainingAccumulatorState = isRuntimeNametableAddress ? AccumulatorState.RuntimeUshort : AccumulatorState.Ushort;
+                    remainingAccumulatorState = isRuntimeNametableAddress || _runtimeValueInA
+                        ? AccumulatorState.RuntimeUshort
+                        : AccumulatorState.Ushort;
+                    if (isRuntimeNametableAddress)
+                        _verifiedWordResults.Add(valueProducer);
                 }
             }
             else if (_runtimeValueInA)
@@ -85,6 +92,7 @@ partial class IL2NESWriter
         }
         else
         {
+            int valueProducer = _numericValues?.Inputs[Index] is { Length: 1 } inputs ? inputs[0] : -1;
             if (_runtimeValueInA)
             {
                 Emit(Opcode.STA, AddressMode.Absolute, addr);
@@ -98,6 +106,12 @@ partial class IL2NESWriter
             {
                 // Constant from WriteLdc — remove previous LDA, re-emit with STA
                 Emit(Opcode.STA, AddressMode.Absolute, addr);
+            }
+            if (valueProducer >= 0
+                && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                && outputs[outputs.Length - 1] == valueProducer)
+            {
+                remainingAccumulatorState = AccumulatorState.Runtime;
             }
         }
         _accState = remainingAccumulatorState;
@@ -115,15 +129,18 @@ partial class IL2NESWriter
         {
             EmitJSR("pushax");
             UsedMethods?.Add("pushax");
+            if (IsDefaultCallArgPush())
+                _argStackAdjust += 2;
             _ushortInAX = false;
         }
         else if (_runtimeValueInA && !LastLDA)
         {
             // When loading args for a default-path call, push to cc65 stack
             // instead of saving to TEMP (which only holds one value).
-            if (ScanForUpcomingMultiArgCall() || IsNextCallToDefaultPathTarget())
+            if (IsDefaultCallArgPush())
             {
                 EmitJSR("pusha");
+                _argStackAdjust++;
                 _runtimeValueInA = false;
             }
             else
@@ -135,6 +152,8 @@ partial class IL2NESWriter
         else if (LastLDA)
         {
             EmitJSR("pusha");
+            if (IsDefaultCallArgPush())
+                _argStackAdjust++;
         }
 
         if (isWord)
@@ -158,6 +177,7 @@ partial class IL2NESWriter
         if (!isWord && ScanForUpcomingMultiArgCall())
         {
             EmitJSR("pusha");
+            _argStackAdjust++;
             _runtimeValueInA = false;
         }
     }
@@ -206,14 +226,19 @@ partial class IL2NESWriter
                         _runtimeValueInA = true;
                         _ushortInAX = false;
                     }
-                    if (_runtimeValueInA)
+                    bool localInA = !LastLDA && _lastLoadedLocalIndex.HasValue
+                        && Locals.TryGetValue(_lastLoadedLocalIndex.Value, out var loadedLocal)
+                        && loadedLocal.Address != null;
+                    if (_runtimeValueInA || localInA)
                     {
                         Emit(Opcode.STA, AddressMode.Absolute, addr);
                         _runtimeValueInA = false;
+                        _lastLoadedLocalIndex = null;
                     }
                     else
                     {
-                        RemoveLastInstructions(1);
+                        if (LastLDA)
+                            RemoveLastInstructions(1);
                         Emit(Opcode.LDA, AddressMode.Immediate, (byte)(value & 0xFF));
                         Emit(Opcode.STA, AddressMode.Absolute, addr);
                     }
@@ -277,6 +302,21 @@ partial class IL2NESWriter
                     }
                     else if (_ntadrRuntimeResult)
                     {
+                        int ntadrProducer = _ntadrRuntimeProducer;
+                        bool remainsOnStack = _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                            && outputs[outputs.Length - 1] == ntadrProducer;
+                        if (remainsOnStack)
+                        {
+                            EmitLoadNametableAddressIntoAX();
+                            Emit(Opcode.STA, AddressMode.Absolute, addr);
+                            Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
+                            _ntadrRuntimeResult = false;
+                            _verifiedWordResults.Add(ntadrProducer);
+                            _runtimeValueInA = true;
+                            _ushortInAX = true;
+                            _immediateInA = null;
+                            return;
+                        }
                         // Runtime NTADR_A/B/C/D leaves its low byte in TEMP2 and high byte in TEMP.
                         Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
                         Emit(Opcode.STA, AddressMode.Absolute, addr);
@@ -294,6 +334,12 @@ partial class IL2NESWriter
                     {
                         Emit(Opcode.STA, AddressMode.Absolute, addr);
                         Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
+                        if (producer >= 0 && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                            && outputs[outputs.Length - 1] == producer)
+                        {
+                            _immediateInA = null;
+                            return;
+                        }
                     }
                     else if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant)
                     {
@@ -334,18 +380,36 @@ partial class IL2NESWriter
             // The value to store was pushed by ldc before stfld
             int value = Stack.Count > 0 ? Stack.Pop() : 0;
 
+            bool localInA = !LastLDA && _lastLoadedLocalIndex.HasValue
+                && Locals.TryGetValue(_lastLoadedLocalIndex.Value, out var loadedLocal)
+                && loadedLocal.Address != null;
+
             if (stfldElement.RuntimeIndex)
             {
-                // Variable index: X holds element offset, use AbsoluteX
+                // Variable index: X holds element offset (or saved via PHA), use AbsoluteX
                 ushort fieldAddr = (ushort)(_structArrayBaseForRuntimeIndex + fieldOffset);
-                if (_runtimeValueInA)
+                if (_runtimeValueInA || localInA)
                 {
+                    if (stfldElement.OffsetOnHardwareStack)
+                    {
+                        Emit(Opcode.TAY, AddressMode.Implied);
+                        Emit(Opcode.PLA, AddressMode.Implied);
+                        Emit(Opcode.TAX, AddressMode.Implied);
+                        Emit(Opcode.TYA, AddressMode.Implied);
+                    }
                     Emit(Opcode.STA, AddressMode.AbsoluteX, fieldAddr);
                     _runtimeValueInA = false;
+                    _lastLoadedLocalIndex = null;
                 }
                 else
                 {
-                    RemoveLastInstructions(1);
+                    if (LastLDA)
+                        RemoveLastInstructions(1);
+                    if (stfldElement.OffsetOnHardwareStack)
+                    {
+                        Emit(Opcode.PLA, AddressMode.Implied);
+                        Emit(Opcode.TAX, AddressMode.Implied);
+                    }
                     Emit(Opcode.LDA, AddressMode.Immediate, (byte)(value & 0xFF));
                     Emit(Opcode.STA, AddressMode.AbsoluteX, fieldAddr);
                 }
@@ -354,14 +418,16 @@ partial class IL2NESWriter
             {
                 // Constant index: ConstantBase has the element base
                 ushort fieldAddr = (ushort)(stfldElement.ConstantBase!.Value + fieldOffset);
-                if (_runtimeValueInA)
+                if (_runtimeValueInA || localInA)
                 {
                     Emit(Opcode.STA, AddressMode.Absolute, fieldAddr);
                     _runtimeValueInA = false;
+                    _lastLoadedLocalIndex = null;
                 }
                 else
                 {
-                    RemoveLastInstructions(1);
+                    if (LastLDA)
+                        RemoveLastInstructions(1);
                     Emit(Opcode.LDA, AddressMode.Immediate, (byte)(value & 0xFF));
                     Emit(Opcode.STA, AddressMode.Absolute, fieldAddr);
                 }
@@ -389,16 +455,21 @@ partial class IL2NESWriter
         // The value to store was pushed by ldc before stfld
         int value = Stack.Count > 0 ? Stack.Pop() : 0;
 
-        if (_runtimeValueInA)
+        bool localInA = !LastLDA && _lastLoadedLocalIndex.HasValue
+            && Locals.TryGetValue(_lastLoadedLocalIndex.Value, out var loadedLocal)
+            && loadedLocal.Address != null;
+        if (_runtimeValueInA || localInA)
         {
             // A has the runtime value — just store it
             Emit(Opcode.STA, AddressMode.Absolute, fieldAddr);
             _runtimeValueInA = false;
+            _lastLoadedLocalIndex = null;
         }
         else
         {
             // Remove the LDA #imm that WriteLdc emitted
-            RemoveLastInstructions(1);
+            if (LastLDA)
+                RemoveLastInstructions(1);
             Emit(Opcode.LDA, AddressMode.Immediate, (byte)(value & 0xFF));
             Emit(Opcode.STA, AddressMode.Absolute, fieldAddr);
         }

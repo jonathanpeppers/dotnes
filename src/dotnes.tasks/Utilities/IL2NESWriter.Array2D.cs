@@ -346,6 +346,7 @@ partial class IL2NESWriter
         if (ScanForUpcomingMultiArgCall())
         {
             EmitJSR("pusha");
+            _argStackAdjust++;
             _runtimeValueInA = false;
         }
     }

@@ -247,7 +247,7 @@ partial class IL2NESWriter
             return false;
         for (int i = 0; i < first; i++)
             if (_numericValues.Consumers[i].Any(consumer => consumer >= Index)
-                && !IsSavedMemoryAddress(i, Index))
+                && !IsSavedMemoryAddress(i, Index) && !IsDeferredLeftConstant(i, out _))
                 return false;
         for (int i = first; i < Index; i++)
             if (_numericValues.Escapes[i] || _numericValues.Consumers[i].Count > 1)
@@ -526,6 +526,32 @@ partial class IL2NESWriter
         Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
     }
 
+    void TryNarrowNametableResultToByte(bool wasUshortInAX)
+    {
+        int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 1
+            ? _numericValues.Inputs[Index][0] : -1;
+        if (_ntadrRuntimeResult)
+        {
+            if (_numericValues != null && producer != _ntadrRuntimeProducer)
+                return;
+            if (Instructions is null || Index == 0 || !IsNametableAddressCall(Instructions[Index - 1]))
+                Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+            _ntadrRuntimeResult = false;
+            _runtimeValueInA = true;
+            _immediateInA = null;
+        }
+        else if (producer >= 0 && Instructions != null && IsNametableAddressCall(Instructions[producer])
+            && (wasUshortInAX || HasFoldedNametableAddressInAX(producer)))
+        {
+            // Folded (or duplicated-and-stored) NTADR_A/B/C/D already has its low byte in A.
+            // Expose it as a runtime byte so downstream arithmetic or calls don't emit an
+            // orphaned JSR pusha from LastLDA.
+            _runtimeValueInA = true;
+            LastLDA = false;
+            _immediateInA = null;
+        }
+    }
+
     void WriteNumericConversion(ILOpCode code)
     {
         int value = Stack.Count > 0 ? Stack.Pop() : 0;
@@ -533,7 +559,9 @@ partial class IL2NESWriter
         {
             case ILOpCode.Conv_i1:
                 Stack.Push(unchecked((sbyte)value));
+                bool wasUshortInAX = _ushortInAX;
                 _ushortInAX = false;
+                TryNarrowNametableResultToByte(wasUshortInAX);
                 break;
             case ILOpCode.Conv_u2:
             case ILOpCode.Conv_i2:

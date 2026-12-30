@@ -390,6 +390,36 @@ public class DynamicMemoryTests(ITestOutputHelper output) : ExecutionTests(outpu
         Assert.Equal(0xFD, cpu.SP);
     }
 
+    // y = 13, z = 6
+    [Theory]
+    [InlineData("y + z", 19)]
+    [InlineData("y - z", 7)]
+    [InlineData("y & z", 4)]
+    [InlineData("y | z", 15)]
+    [InlineData("y ^ z", 11)]
+    [InlineData("29 - y", 16)]
+    [InlineData("3 + (y + z)", 22)]
+    [InlineData("(253 + z * 6) >> 8", 1)]
+    [InlineData("(3 - z * 6) >> 8", 0xFF)]
+    public void WriteValueCombinesTwoOperandsAfterTheAddress(string value, byte expected)
+    {
+        var cpu = ExecuteProgram($$"""
+            byte y = peek(0x6001);
+            byte z = peek(0x6002);
+            poke(0x6010, (byte)({{value}}));
+            Write(1, 13, 6);
+            poke(0x6012, y);
+            poke(0x6013, z);
+            test_stop();
+            while (true) ;
+            static extern void test_stop();
+            static void Write(byte index, byte y, byte z) => poke((ushort)(0x6010 + index), (byte)({{value}}));
+            """, cpu => new byte[] { 13, 6 }.CopyTo(cpu.Memory, 0x6001));
+        Assert.Equal(new byte[] { expected, expected, 13, 6 }, cpu.Memory[0x6010..0x6014]);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+        Assert.Equal(0xFD, cpu.SP);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

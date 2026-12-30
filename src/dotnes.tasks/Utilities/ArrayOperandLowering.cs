@@ -206,13 +206,25 @@ static class ArrayOperandLowering
             return true;
         }
 
+        bool DirectParameterRead(int read, int[] inputs) =>
+            read >= 2 && read + 1 < instructions.Length
+            && inputs.SequenceEqual([read - 2, read - 1])
+            && (Simple(inputs[1]) || instructions[inputs[1]].GetLdargIndex() != null)
+            && analysis.Outputs[read].Length == 1 && !analysis.Escapes[read]
+            && analysis.Consumers[read].SequenceEqual([read + 1])
+            && analysis.Inputs[read + 1].SequenceEqual([read])
+            && !ILBranchTargets.HasEntryAfter(instructions, read - 2, read + 1);
+
+        static bool IsManagedPointer(ILInstruction instruction) =>
+            instruction.OpCode is ILOpCode.Ldelema or ILOpCode.Ldflda or ILOpCode.Ldsflda;
+
         void SelectInputs(int consumer)
         {
             foreach (int producer in analysis.Inputs[consumer])
             {
                 if (producer < 0 || analysis.Escapes[producer])
                     throw new ObjectModel.TranspileException("Array operands crossing unsupported control flow cannot be materialized.");
-                if (instructions[producer].OpCode == ILOpCode.Ldelema && instructions[producer].String == "Byte")
+                if (IsManagedPointer(instructions[producer]))
                     continue;
                 selected.Add(producer);
                 SelectArgumentOperands(producer);
@@ -344,15 +356,24 @@ static class ArrayOperandLowering
             else if (instruction.OpCode == ILOpCode.Call &&
                 instruction.String is nameof(NES.NESLib.multi_vram_buffer_horz) or nameof(NES.NESLib.multi_vram_buffer_vert))
             {
-                // IL2NESWriter.EmitMultiVramBufferCall reloads each argument from a simple source.
+                // EmitMultiVramBufferCall stages the evaluated array, length, and address for cc65.
                 SelectInputs(i);
             }
 
             if (instruction.OpCode is ILOpCode.Ldelem_u1 or ILOpCode.Stelem_i1 or ILOpCode.Ldelema &&
                 inputs.Length >= 2 && inputs[0] >= 0 &&
-                instructions[inputs[0]].GetLdargIndex() is int arg &&
-                methodArrayParameters is not null && arg < methodArrayParameters.Length && methodArrayParameters[arg])
+                (storage.GetStorage(instructions, inputs[0]) == ArrayStorage.Parameter ||
+                 (instructions[inputs[0]].GetLdargIndex() is int arg &&
+                  methodArrayParameters is not null && arg < methodArrayParameters.Length && methodArrayParameters[arg]))
+                && (instruction.OpCode != ILOpCode.Ldelem_u1 || !DirectParameterRead(i, inputs)))
+            {
                 SelectInputs(i);
+                if (instruction.OpCode == ILOpCode.Ldelem_u1)
+                {
+                    SelectValueExpression(inputs[1]);
+                    selected.Add(i);
+                }
+            }
         }
 
         // A selected operand must be reloaded with every operand above it.
@@ -404,7 +425,7 @@ static class ArrayOperandLowering
 
         void SelectValueExpression(int producer)
         {
-            if (instructions[producer].OpCode == ILOpCode.Ldind_u1)
+            if (instructions[producer].OpCode == ILOpCode.Ldind_u1 || IsManagedPointer(instructions[producer]))
                 return;
             SelectInputs(producer);
             foreach (int input in analysis.Inputs[producer])

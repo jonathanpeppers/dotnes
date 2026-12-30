@@ -152,16 +152,14 @@ partial class IL2NESWriter
     }
 
     /// <summary>
-    /// Emits <c>multi_vram_buffer_horz/vert(byte[] data, byte len, ushort ppuAddress)</c>:
-    /// data with pushax, len with pusha, and ppuAddress in A:X. ArrayOperandLowering
-    /// reloads all three arguments immediately before the call.
+    /// Marshals multi_vram_buffer_horz/vert(data, len, ppu_address) after evaluation,
+    /// so computing the address cannot clobber the pointer/length or disturb their software-stack slots.
     /// </summary>
     void EmitMultiVramBufferCall(string method)
     {
         if (Instructions is null || Index < 3)
             throw new TranspileException($"{method} call has no argument instructions.", MethodName);
         var data = Instructions[Index - 3];
-        var length = Instructions[Index - 2];
         var address = Instructions[Index - 1];
         RemoveArrayArgumentLoads(data.Offset);
 
@@ -169,10 +167,10 @@ partial class IL2NESWriter
         EmitJSR("pushax");
         UsedMethods?.Add("pushax");
         _argStackAdjust += 2;
-        EmitArrayScalar(length);
+        EmitArrayScalar(Instructions[Index - 2]);
+        _argStackAdjust -= 2;
         EmitJSR("pusha");
         UsedMethods?.Add("pusha");
-        _argStackAdjust += 1;
 
         if (address.GetLdcValue() is int constant)
         {
@@ -194,7 +192,6 @@ partial class IL2NESWriter
             throw new TranspileException($"{method} address must be materialized before the call.", MethodName);
 
         EmitJSR(method);
-        _argStackAdjust -= 3;
         _lastByteArrayLabel = null;
         _lastByteArraySize = 0;
         _needsByteArrayLoadInCall = false;

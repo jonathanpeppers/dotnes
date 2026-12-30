@@ -323,14 +323,15 @@ public class StackTrackingTests : ExecutionTests
             if (instruction.Opcode == Opcode.JSR && instruction.Operand is LabelOperand lbl)
             {
                 if (lbl.Label == "pusha") pushaCount++;
-                if (lbl.Label == "popa" || lbl.Label == "incsp1") popaCount++;
+                // pal_col pops its first byte argument via JSR popa internally.
+                if (lbl.Label is "popa" or "incsp1" or "pal_col") popaCount++;
             }
         }
 
-        _logger.WriteLine($"Stloc variant - Main block: pusha={pushaCount}, popa/incsp1={popaCount}");
+        _logger.WriteLine($"Stloc variant - Main block: pusha={pushaCount}, popa/incsp1/pal_col={popaCount}");
 
         Assert.True(pushaCount <= popaCount,
-            $"Unmatched pusha calls detected: pusha={pushaCount}, popa/incsp1={popaCount}. " +
-            "Each pusha must be balanced by popa or incsp1 to prevent cc65 stack leaks.");
+            $"Unmatched pusha calls detected: pusha={pushaCount}, popa/incsp1/pal_col={popaCount}. " +
+            "Each pusha must be balanced by popa, incsp1, or a callee that pops it to prevent cc65 stack leaks.");
     }
 }

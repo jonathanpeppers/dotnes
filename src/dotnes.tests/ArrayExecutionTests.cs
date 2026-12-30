@@ -5,6 +5,34 @@ namespace dotnes.tests;
 
 public class ArrayExecutionTests(ITestOutputHelper output) : ExecutionTests(output)
 {
+    [Fact]
+    public void ArrayParameterReadsConsumedImmediatelyDoNotExhaustRam()
+    {
+        var writes = new List<byte>();
+        string calls = string.Concat(Enumerable.Repeat("vram_put(rows[0]);\n", 12));
+        var cpu = ExecuteProgram($$"""
+            byte[] rows = new byte[1232];
+            rows[0] = 0x5A;
+            Draw(rows);
+            test_stop();
+            while (true) ;
+
+            static void Draw(byte[] rows)
+            {
+                {{calls}}
+            }
+            static extern void test_stop();
+            """, cpu => cpu.WriteBus = (address, value) =>
+        {
+            if (address == NESConstants.PPU_DATA)
+                writes.Add(value);
+            cpu.Memory[address] = value;
+        });
+
+        Assert.Equal(Enumerable.Repeat((byte)0x5A, 12), writes);
+        Assert.Equal(Cpu6502.SoftwareStackTop, cpu.SoftwareStackPointer);
+    }
+
     [Theory]
     [InlineData("NTADR_A", 0x20)]
     [InlineData("NTADR_B", 0x24)]
