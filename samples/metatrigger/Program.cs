@@ -73,24 +73,24 @@ while (true)
     {
         // pad_trigger detects newly pressed buttons (edge detection)
         PAD trig = pad_trigger(0);
-        if ((trig & PAD.LEFT) != 0)
+        if (pad_pressed(trig, PAD.LEFT))
             actor_dx[0] = 254;
-        else if ((trig & PAD.RIGHT) != 0)
+        else if (pad_pressed(trig, PAD.RIGHT))
             actor_dx[0] = 2;
         else
             actor_dx[0] = 0;
 
         // A/B buttons change brightness (trigger = one press per tap)
-        if ((trig & PAD.A) != 0)
+        if (pad_pressed(trig, PAD.A))
             vbright = (byte)(vbright - 1);
-        if ((trig & PAD.B) != 0)
+        if (pad_pressed(trig, PAD.B))
             vbright = (byte)(vbright + 1);
 
         // pad_state reads currently held buttons (continuous)
         PAD state = pad_state(0);
-        if ((state & PAD.UP) != 0)
+        if (pad_pressed(state, PAD.UP))
             actor_dy[0] = 254;
-        else if ((state & PAD.DOWN) != 0)
+        else if (pad_pressed(state, PAD.DOWN))
             actor_dy[0] = 2;
         else
             actor_dy[0] = 0;

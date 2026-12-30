@@ -30,13 +30,13 @@ while (true)
 {
     ppu_wait_frame();
     PAD pad = pad_trigger(0);
-    if ((pad & PAD.A) != 0)
+    if (pad_pressed(pad, PAD.A))
     {
         count++;
         poke(SRAM_START, count);
         display_count(count);
     }
-    if ((pad & PAD.B) != 0)
+    if (pad_pressed(pad, PAD.B))
     {
         count = 0;
         poke(SRAM_START, count);

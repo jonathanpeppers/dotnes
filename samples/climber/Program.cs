@@ -479,7 +479,7 @@ while (true)
 
         // --- Player movement ---
         PAD joy = pad_poll(0);
-        byte jump = (byte)(joy & PAD.A);
+        bool jump = pad_pressed(joy, PAD.A);
         byte dpadX = (byte)pad_dpad_x(joy);
         byte dpadY = (byte)pad_dpad_y(joy);
         {
@@ -497,7 +497,7 @@ while (true)
 
             if (ps == STANDING || ps == WALKING)
             {
-                if (jump != 0)
+                if (jump)
                 {
                     actor_state[pi] = JUMPING;
                     actor_xvel[pi] = dpadX;
