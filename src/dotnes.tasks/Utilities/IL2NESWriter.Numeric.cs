@@ -660,7 +660,7 @@ partial class IL2NESWriter
         bool leftInAX = false;
         if (!TryNumericOperands(out int left, out int right))
         {
-            if (IsStructWordLoad(rhs) || IsStructWordLoad(lhs) && !Instructions[rhs].GetLdcValue().HasValue)
+            if (UsesStructWordLoad(rhs) || UsesStructWordLoad(lhs) && !Instructions[rhs].GetLdcValue().HasValue)
             {
                 if (!TryKeepWordForStructOperand(lhs, rhs))
                     throw new TranspileException(
@@ -733,6 +733,14 @@ partial class IL2NESWriter
 
     bool IsStructWordLoad(int producer) =>
         _structFieldLoads.TryGetValue(producer, out var field) && WordNumericType(field.Type);
+
+    /// <summary>
+    /// Whether a word field is loaded by the producer or by the arithmetic that computes it.
+    /// </summary>
+    bool UsesStructWordLoad(int producer) =>
+        producer >= 0 && (IsStructWordLoad(producer)
+            || Instructions![producer].OpCode is ILOpCode.Add or ILOpCode.Sub or ILOpCode.Conv_u2 or ILOpCode.Conv_i2
+                && _numericValues!.Inputs[producer].Any(UsesStructWordLoad));
 
     /// <summary>
     /// Keeps a computed left operand in A:X by removing the load of the pure right operand that follows it.

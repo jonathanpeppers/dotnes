@@ -9,6 +9,7 @@ public class StructWordFieldTests(ITestOutputHelper output) : ExecutionTests(out
     const string Declarations = """
         static extern void test_stop();
         static ushort Word(byte value) => (ushort)(0x2000 + value);
+        struct Entry { public ushort Value; }
         struct Cursor { public byte Column; public ushort Address; public byte Row; public short Offset; }
         """;
 
@@ -88,6 +89,41 @@ public class StructWordFieldTests(ITestOutputHelper output) : ExecutionTests(out
         var ex = Assert.Throws<TranspileException>(() => AssertAddress(
             "ushort a = Word(255); Cursor c = default; c.Address = 0x0102; vram_adr((ushort)(a - c.Address));", 0x1FFD));
         Assert.Contains("needs materialized operands", ex.Message);
+    }
+
+    [Theory]
+    // The operand of an addition of a word field that is computed first
+    [InlineData("vram_adr((ushort)(c.Address + 1 + peek(0x6000)));")]
+    [InlineData("vram_adr((ushort)(c.Address - 1 + Word(peek(0x6000))));")]
+    [InlineData("vram_adr((ushort)(peek(0x6000) + (c.Address + 1)));")]
+    public void NestedArithmeticWithAComputedOperandIsReported(string body)
+    {
+        var ex = Assert.Throws<TranspileException>(() => AssertAddress($"Cursor c = default; c.Address = 0x20FF; {body}", 0));
+        Assert.Contains("needs materialized operands", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("byte b = peek(0x6000); vram_adr((ushort)(c.Address + 1 + b));", 0x2141)]
+    [InlineData("vram_adr((ushort)(c.Address + 1 + 0x100));", 0x2200)]
+    [InlineData("vram_adr((ushort)((ushort)(c.Address + 1) + peek(0x6000)));", 0x2141)]
+    [InlineData("c.Column = 0x41; vram_adr((ushort)(c.Address + 1 + c.Column));", 0x2141)]
+    [InlineData("ushort sum = (ushort)(c.Address + 1); vram_adr((ushort)(sum + peek(0x6000)));", 0x2141)]
+    public void NestedArithmetic(string body, int expected) =>
+        AssertAddress($"Cursor c = default; c.Address = 0x20FF; {body}", expected);
+
+    [Theory]
+    [InlineData("Entry[] a = new Entry[128]; byte i = 127; a[i].Value = Word(peek(0x6000)); vram_adr(a[127].Value);", 0x2041)]
+    [InlineData("Entry[] a = new Entry[128]; byte i = 127; a[127].Value = 0x2041; vram_adr(a[i].Value);", 0x2041)]
+    [InlineData("Entry[] a = new Entry[129]; a[128].Value = 0x2041; vram_adr(a[128].Value);", 0x2041)]
+    public void LargeArrayElement(string body, int expected) => AssertAddress(body, expected);
+
+    [Theory]
+    [InlineData("a[i].Value = 0x2041; vram_adr(a[128].Value);")]
+    [InlineData("a[128].Value = 0x2041; vram_adr(a[i].Value);")]
+    public void VariableIndexInAnArrayWithOffsetsOver255IsReported(string body)
+    {
+        var ex = Assert.Throws<TranspileException>(() => AssertAddress($"Entry[] a = new Entry[129]; byte i = 128; {body}", 0));
+        Assert.Contains("too large for a variable index", ex.Message);
     }
 
     [Fact]

@@ -267,6 +267,7 @@ partial class IL2NESWriter
 
         int? arrayLocalIdx = arrayInstr.GetLdlocIndex();
         ushort arrayBase;
+        int arrayBytes;
         
         if (arrayLocalIdx != null)
         {
@@ -275,11 +276,13 @@ partial class IL2NESWriter
             if (arrayLocal.Address == null)
                 throw new InvalidOperationException($"ldelema: array local {arrayLocalIdx} has no address");
             arrayBase = (ushort)arrayLocal.Address;
+            arrayBytes = arrayLocal.ArraySize;
         }
         else if (_pendingStructArrayBase != null)
         {
             // Array reference is on the evaluation stack (from newarr, dup, or carried through stfld)
             arrayBase = _pendingStructArrayBase.Value;
+            arrayBytes = _pendingStructArrayCount * structSize;
         }
         else
         {
@@ -303,6 +306,12 @@ partial class IL2NESWriter
 
         if (!isConstantIndex)
         {
+            // X holds the offset of the element, so it has to fit in a byte
+            if (arrayBytes - structSize > byte.MaxValue)
+                throw new TranspileException(
+                    $"The array of {arrayBytes / structSize} '{structType}' elements ({structSize} bytes each) is too large for a variable index. " +
+                    $"Use at most {byte.MaxValue / structSize + 1} elements, or constant indexes.", MethodName);
+
             // Variable index: the index was loaded by a ldloc
             int? indexLocalIdx = indexInstr.GetLdlocIndex();
             if (indexLocalIdx != null && Locals.TryGetValue(indexLocalIdx.Value, out var indexLocal) && indexLocal.Address != null)
