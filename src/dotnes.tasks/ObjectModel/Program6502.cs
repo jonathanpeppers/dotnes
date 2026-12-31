@@ -366,7 +366,9 @@ public class Program6502
             string canonicalName = $"_{name}";
             bool hasCanonical = nativeSymbols.TryGetValue(canonicalName, out ushort canonicalAddress);
             bool hasLegacy = nativeSymbols.TryGetValue(name, out ushort address);
-            if (hasCanonical && hasLegacy && canonicalAddress != address)
+            // '_foo' is not the bare spelling of extern '_foo' when it is the cc65 spelling of extern 'foo'
+            bool isOtherExtern = name.StartsWith("_", StringComparison.Ordinal) && _externSymbols.Contains(name.Substring(1));
+            if (hasCanonical && hasLegacy && canonicalAddress != address && !isOtherExtern)
                 throw new TranspileException(
                     $"Conflicting native symbols '{canonicalName}' and '{name}' for extern method '{name}'. " +
                     "Export one spelling or make both labels aliases of the same address.");

@@ -11,6 +11,12 @@ partial class Transpiler
     internal static readonly string[] FamiToneControls =
         [nameof(NESLib.music_play), nameof(NESLib.music_pause), nameof(NESLib.music_stop)];
 
+    /// <summary>
+    /// The call target of a FamiTone2 control in decoded IL. A C# identifier can't contain a dot,
+    /// so no user or extern method can have this name.
+    /// </summary>
+    internal static string FamiToneCallTarget(string name) => $"{nameof(NESLib)}.{name}";
+
     void ValidateNativeRenderer(ILInstruction[] instructions)
     {
         foreach (var instruction in instructions.Concat(UserMethods.Values.SelectMany(body => body)))

@@ -3511,6 +3511,8 @@ partial class IL2NESWriter
                         // Emit JSR — extern methods use cc65 _prefix convention
                         if (ExternMethodNames.Contains(operand))
                             EmitWithLabel(Opcode.JSR, AddressMode.Absolute, $"_{operand}");
+                        else if (Transpiler.FamiToneControls.FirstOrDefault(name => operand == Transpiler.FamiToneCallTarget(name)) is { } control)
+                            EmitWithLabel(Opcode.JSR, AddressMode.Absolute, $"_{control}");
                         else
                             EmitWithLabel(Opcode.JSR, AddressMode.Absolute, operand);
                         RestoreArgStackAdjustAfterCall(operand);

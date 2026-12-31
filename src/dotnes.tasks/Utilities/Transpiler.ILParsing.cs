@@ -349,7 +349,7 @@ partial class Transpiler
     /// Gets the method name from a MemberReference, qualified with the declaring type
     /// for BCL methods (e.g., "Array.Fill") to avoid collisions with user functions.
     /// NESLib methods remain unqualified (e.g., "pal_col"), except the FamiTone2 controls,
-    /// which get the name of the driver's label (e.g., "_music_play").
+    /// which stay qualified (e.g., "NESLib.music_play") until the driver's label is emitted.
     /// Member references whose parent is a multi-dimensional byte array TypeSpec
     /// (e.g. <c>byte[,]::Get</c>) are mapped to synthetic names that
     /// <see cref="IL2NESWriter"/> recognises (<c>Array2D.Byte.Ctor/Get/Set</c>).
@@ -385,9 +385,9 @@ partial class Transpiler
         }
         if (typeName != null && typeName != "NESLib")
             return $"{typeName}.{name}";
-        // The label of the linked driver, so a user method of the same name stays a different target
+        // Any user or extern method stays a different target, whatever its name
         if (typeName != null && FamiToneControls.Contains(name))
-            return $"_{name}";
+            return FamiToneCallTarget(name);
         return name;
     }
 

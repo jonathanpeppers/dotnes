@@ -297,6 +297,33 @@ public class FunctionsTests : RoslynTests
     }
 
     [Fact]
+    public void FamiToneControlAndExternWithAPrefixedNameAreDifferentTargets()
+    {
+        using var driver = DriverFile(
+            """
+            .export _music_stop,__music_stop
+            _music_stop:
+                inc $0302
+                rts
+            __music_stop:
+                inc $0304
+                rts
+            """);
+        using var transpiler = BuildProgram(
+            """
+            _music_stop();
+            NESLib.music_stop();
+            while (true) ;
+            static extern void _music_stop();
+            """, out var program, [driver]);
+
+        Assert.Equal(["__music_stop", "_music_stop"], CalledLabels(program.GetBlock("main")!));
+        Assert.NotEmpty(program.ToBytes());
+        var labels = program.GetLabels();
+        Assert.NotEqual(labels["__music_stop"], labels["_music_stop"]);
+    }
+
+    [Fact]
     public void ThreeParameterFunction()
     {
         // Function with 3 byte parameters

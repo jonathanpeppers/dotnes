@@ -13,7 +13,7 @@ class ReflectionCache
     public ReflectionCache()
     {
         foreach (string name in Transpiler.FamiToneControls)
-            RegisterExternMethod($"_{name}", GetMethod(name).GetParameters().Length, hasReturnValue: false);
+            RegisterExternMethod(Transpiler.FamiToneCallTarget(name), GetMethod(name).GetParameters().Length, hasReturnValue: false);
     }
 
     public void RegisterWordReturn(string name) => _wordReturns.Add(name);
