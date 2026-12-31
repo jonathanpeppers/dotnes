@@ -123,6 +123,37 @@ partial class IL2NESWriter
         var addr = GetOrAllocateStaticField(fieldName);
         bool isWord = Variables.WordStaticFields.Contains(fieldName);
 
+        PreservePendingValueBeforeFieldLoad();
+
+        if (isWord)
+        {
+            Emit(Opcode.LDA, AddressMode.Absolute, addr);
+            Emit(Opcode.LDX, AddressMode.Absolute, (ushort)(addr + 1));
+            _ushortInAX = true;
+        }
+        else
+        {
+            Emit(Opcode.LDA, AddressMode.Absolute, addr);
+        }
+        _runtimeValueInA = true;
+        _immediateInA = null;
+        _pokeLastValue = null;
+        Stack.Push(0);
+
+        // Look ahead: if the next instruction loads another value and the
+        // upcoming Call uses the default call path, push the current value
+        // to the cc65 stack so it survives the next load.
+        if (!isWord && ScanForUpcomingMultiArgCall())
+        {
+            EmitJSR("pusha");
+            _argStackAdjust++;
+            _runtimeValueInA = false;
+        }
+    }
+
+    /// <summary>Saves the value in A or A:X, which the next field load overwrites.</summary>
+    void PreservePendingValueBeforeFieldLoad()
+    {
         // Preserve any pending value in A before clobbering it,
         // mirroring WriteLdloc behavior.
         if (_ushortInAX)
@@ -155,31 +186,6 @@ partial class IL2NESWriter
             if (IsDefaultCallArgPush())
                 _argStackAdjust++;
         }
-
-        if (isWord)
-        {
-            Emit(Opcode.LDA, AddressMode.Absolute, addr);
-            Emit(Opcode.LDX, AddressMode.Absolute, (ushort)(addr + 1));
-            _ushortInAX = true;
-        }
-        else
-        {
-            Emit(Opcode.LDA, AddressMode.Absolute, addr);
-        }
-        _runtimeValueInA = true;
-        _immediateInA = null;
-        _pokeLastValue = null;
-        Stack.Push(0);
-
-        // Look ahead: if the next instruction loads another value and the
-        // upcoming Call uses the default call path, push the current value
-        // to the cc65 stack so it survives the next load.
-        if (!isWord && ScanForUpcomingMultiArgCall())
-        {
-            EmitJSR("pusha");
-            _argStackAdjust++;
-            _runtimeValueInA = false;
-        }
     }
 
     /// <summary>
@@ -188,6 +194,8 @@ partial class IL2NESWriter
     /// </summary>
     void HandleStfld(string fieldName)
     {
+        SelectFieldReceiver();
+
         // Handle closure struct field store
         if ((_pendingClosureAccess || _pendingStructLocal == ClosureStructLocalIndex)
             && ClosureFieldTypes != null
@@ -245,126 +253,9 @@ partial class IL2NESWriter
                 }
                 else
                 {
-                    int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 2
-                        ? _numericValues.Inputs[Index][1] : -1;
-                    // A narrowing conversion between the producer and stfld discards the high byte.
-                    int valueProducer = producer;
-                    bool narrowedToByte = false;
-                    bool narrowedSigned = false;
-                    while (valueProducer >= 0 && Instructions != null && valueProducer < Instructions.Length)
-                    {
-                        var conversion = Instructions[valueProducer].OpCode;
-                        if (conversion is not (ILOpCode.Conv_u1 or ILOpCode.Conv_i1
-                            or ILOpCode.Conv_u2 or ILOpCode.Conv_i2
-                            or ILOpCode.Conv_u4 or ILOpCode.Conv_i4
-                            or ILOpCode.Conv_u8 or ILOpCode.Conv_i8))
-                            break;
-                        if (conversion is ILOpCode.Conv_u1 or ILOpCode.Conv_i1)
-                        {
-                            // Walking back from the store, the first byte conversion
-                            // is the last one executed, so it decides the sign extension.
-                            if (!narrowedToByte)
-                                narrowedSigned = conversion == ILOpCode.Conv_i1;
-                            narrowedToByte = true;
-                        }
-                        valueProducer = _numericValues != null && _numericValues.Inputs[valueProducer].Length == 1
-                            ? _numericValues.Inputs[valueProducer][0] : -1;
-                    }
-                    int blockCount = GetBufferedBlockCount();
-                    bool immediateWordInAX = blockCount >= 2
-                        && GetBufferedInstruction(blockCount - 2).Opcode == Opcode.LDX
-                        && GetBufferedInstruction(blockCount - 2).Mode == AddressMode.Immediate
-                        && GetBufferedInstruction(blockCount - 1).Opcode == Opcode.LDA
-                        && GetBufferedInstruction(blockCount - 1).Mode == AddressMode.Immediate;
-                    if (narrowedToByte)
-                    {
-                        // The high byte the producer left in X or TEMP is discarded by the conversion.
-                        if (_ntadrRuntimeResult)
-                        {
-                            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
-                            _ntadrRuntimeResult = false;
-                        }
-                        else if (!immediateWordInAX && !_runtimeValueInA)
-                        {
-                            if (valueProducer >= 0 && Instructions![valueProducer].GetLdcValue() is int narrowConstant)
-                                Emit(Opcode.LDA, AddressMode.Immediate, (byte)narrowConstant);
-                            else if (valueProducer >= 0 && PureNumericOperand(valueProducer, out _))
-                                EmitNumericOperand(valueProducer);
-                            else
-                                throw new TranspileException(
-                                    $"Store to captured word '{fieldName}' at IL_{Instructions?[Index].Offset:X4} " +
-                                    "needs a materialized scalar value. Store the source in an explicitly typed " +
-                                    "byte, sbyte, short or ushort local first.", MethodName);
-                        }
-                        Emit(Opcode.STA, AddressMode.Absolute, addr);
-                        EmitNumericExtension(narrowedSigned);
-                        Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
-                    }
-                    else if (_ntadrRuntimeResult)
-                    {
-                        int ntadrProducer = _ntadrRuntimeProducer;
-                        bool remainsOnStack = _numericValues?.Outputs[Index] is { Length: > 0 } outputs
-                            && outputs[outputs.Length - 1] == ntadrProducer;
-                        if (remainsOnStack)
-                        {
-                            EmitLoadNametableAddressIntoAX();
-                            Emit(Opcode.STA, AddressMode.Absolute, addr);
-                            Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
-                            _ntadrRuntimeResult = false;
-                            _verifiedWordResults.Add(ntadrProducer);
-                            _runtimeValueInA = true;
-                            _ushortInAX = true;
-                            _immediateInA = null;
-                            return;
-                        }
-                        // Runtime NTADR_A/B/C/D leaves its low byte in TEMP2 and high byte in TEMP.
-                        Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
-                        Emit(Opcode.STA, AddressMode.Absolute, addr);
-                        Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP);
-                        Emit(Opcode.STA, AddressMode.Absolute, (ushort)(addr + 1));
-                        _ntadrRuntimeResult = false;
-                    }
-                    else if (immediateWordInAX)
-                    {
-                        // Folded NTADR_A/B/C/D and other word immediates are already in A (low) and X (high).
-                        Emit(Opcode.STA, AddressMode.Absolute, addr);
-                        Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
-                    }
-                    else if (_runtimeValueInA && _ushortInAX && WordNumericType(NumericType(producer)))
-                    {
-                        Emit(Opcode.STA, AddressMode.Absolute, addr);
-                        Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
-                        if (producer >= 0 && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
-                            && outputs[outputs.Length - 1] == producer)
-                        {
-                            _immediateInA = null;
-                            return;
-                        }
-                    }
-                    else if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant)
-                    {
-                        Emit(Opcode.LDA, AddressMode.Immediate, (byte)constant);
-                        Emit(Opcode.STA, AddressMode.Absolute, addr);
-                        Emit(Opcode.LDA, AddressMode.Immediate, (byte)(constant >> 8));
-                        Emit(Opcode.STA, AddressMode.Absolute, (ushort)(addr + 1));
-                    }
-                    else
-                    {
-                        if (PureNumericOperand(producer, out _))
-                            EmitNumericOperand(producer);
-                        else if (_runtimeValueInA
-                            && NumericType(producer) is PrimitiveTypeCode.Byte or PrimitiveTypeCode.SByte)
-                            EmitNumericExtension(SignedNumericType(NumericType(producer)));
-                        else
-                            throw new TranspileException(
-                                $"Store to captured word '{fieldName}' at IL_{Instructions?[Index].Offset:X4} " +
-                                "needs a materialized scalar value. Store the source in an explicitly typed " +
-                                "byte, sbyte, short or ushort local first.", MethodName);
-                        Emit(Opcode.STA, AddressMode.Absolute, addr);
-                        Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
-                    }
-                    _runtimeValueInA = false;
-                    _ushortInAX = false;
+                    StoreWordField(fieldName, addr, indexed: false, "captured word");
+                    if (_runtimeValueInA)
+                        return;
                 }
                 _immediateInA = null;
                 return;
@@ -380,6 +271,20 @@ partial class IL2NESWriter
             // The value to store was pushed by ldc before stfld
             int value = Stack.Count > 0 ? Stack.Pop() : 0;
 
+            if (IsStructWordField(structType, fieldName))
+            {
+                if (stfldElement.RuntimeIndex && !stfldElement.OffsetOnHardwareStack)
+                    throw new TranspileException(
+                        $"Store to word field '{fieldName}' at IL_{Instructions?[Index].Offset:X4} cannot keep the " +
+                        "runtime array index. Store the value in a local first.", MethodName);
+                ushort elementBase = stfldElement.RuntimeIndex
+                    ? stfldElement.ArrayBase : stfldElement.ConstantBase!.Value;
+                StoreWordField(fieldName, (ushort)(elementBase + fieldOffset), stfldElement.RuntimeIndex, "word field");
+                _pendingStructElement = null;
+                _immediateInA = null;
+                return;
+            }
+
             bool localInA = !LastLDA && _lastLoadedLocalIndex.HasValue
                 && Locals.TryGetValue(_lastLoadedLocalIndex.Value, out var loadedLocal)
                 && loadedLocal.Address != null;
@@ -387,7 +292,7 @@ partial class IL2NESWriter
             if (stfldElement.RuntimeIndex)
             {
                 // Variable index: X holds element offset (or saved via PHA), use AbsoluteX
-                ushort fieldAddr = (ushort)(_structArrayBaseForRuntimeIndex + fieldOffset);
+                ushort fieldAddr = (ushort)(stfldElement.ArrayBase + fieldOffset);
                 if (_runtimeValueInA || localInA)
                 {
                     if (stfldElement.OffsetOnHardwareStack)
@@ -455,6 +360,13 @@ partial class IL2NESWriter
         // The value to store was pushed by ldc before stfld
         int value = Stack.Count > 0 ? Stack.Pop() : 0;
 
+        if (IsStructWordField(structType, fieldName))
+        {
+            StoreWordField(fieldName, fieldAddr, indexed: false, "word field");
+            _immediateInA = null;
+            return;
+        }
+
         bool localInA = !LastLDA && _lastLoadedLocalIndex.HasValue
             && Locals.TryGetValue(_lastLoadedLocalIndex.Value, out var loadedLocal)
             && loadedLocal.Address != null;
@@ -477,12 +389,220 @@ partial class IL2NESWriter
         }
     }
 
+    bool IsStructWordField(string structType, string? fieldName) =>
+        fieldName != null && StructFieldTypes.TryGetValue((structType, fieldName), out var type) && WordNumericType(type);
+
+    /// <summary>
+    /// Stores both bytes of the value consumed by the current <c>stfld</c>. When
+    /// <paramref name="indexed"/> is set, <paramref name="addr"/> is the field of element 0 and
+    /// the runtime element offset is on the hardware stack.
+    /// </summary>
+    void StoreWordField(string fieldName, ushort addr, bool indexed, string description)
+    {
+        int producer = _numericValues != null && _numericValues.Inputs[Index].Length == 2
+            ? _numericValues.Inputs[Index][1] : -1;
+        // A narrowing conversion between the producer and stfld discards the high byte.
+        int valueProducer = producer;
+        bool narrowedToByte = false;
+        bool narrowedSigned = false;
+        while (valueProducer >= 0 && Instructions != null && valueProducer < Instructions.Length)
+        {
+            var conversion = Instructions[valueProducer].OpCode;
+            if (conversion is not (ILOpCode.Conv_u1 or ILOpCode.Conv_i1
+                or ILOpCode.Conv_u2 or ILOpCode.Conv_i2
+                or ILOpCode.Conv_u4 or ILOpCode.Conv_i4
+                or ILOpCode.Conv_u8 or ILOpCode.Conv_i8))
+                break;
+            if (conversion is ILOpCode.Conv_u1 or ILOpCode.Conv_i1)
+            {
+                // Walking back from the store, the first byte conversion
+                // is the last one executed, so it decides the sign extension.
+                if (!narrowedToByte)
+                    narrowedSigned = conversion == ILOpCode.Conv_i1;
+                narrowedToByte = true;
+            }
+            valueProducer = _numericValues != null && _numericValues.Inputs[valueProducer].Length == 1
+                ? _numericValues.Inputs[valueProducer][0] : -1;
+        }
+        int blockCount = GetBufferedBlockCount();
+        bool immediateWordInAX = blockCount >= 2
+            && GetBufferedInstruction(blockCount - 2).Opcode == Opcode.LDX
+            && GetBufferedInstruction(blockCount - 2).Mode == AddressMode.Immediate
+            && GetBufferedInstruction(blockCount - 1).Opcode == Opcode.LDA
+            && GetBufferedInstruction(blockCount - 1).Mode == AddressMode.Immediate;
+        if (narrowedToByte)
+        {
+            // The high byte the producer left in X or TEMP is discarded by the conversion.
+            if (_ntadrRuntimeResult)
+            {
+                Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+                _ntadrRuntimeResult = false;
+            }
+            else if (!immediateWordInAX && !_runtimeValueInA)
+            {
+                if (valueProducer >= 0 && Instructions![valueProducer].GetLdcValue() is int narrowConstant)
+                    Emit(Opcode.LDA, AddressMode.Immediate, (byte)narrowConstant);
+                else if (valueProducer >= 0 && PureNumericOperand(valueProducer, out _))
+                    EmitNumericOperand(valueProducer);
+                else
+                    throw new TranspileException(
+                        $"Store to {description} '{fieldName}' at IL_{Instructions?[Index].Offset:X4} " +
+                        "needs a materialized scalar value. Store the source in an explicitly typed " +
+                        "byte, sbyte, short or ushort local first.", MethodName);
+            }
+            if (indexed)
+            {
+                EmitNumericExtension(narrowedSigned);
+                EmitStoreWordFieldFromAX(addr, indexed);
+            }
+            else
+            {
+                Emit(Opcode.STA, AddressMode.Absolute, addr);
+                EmitNumericExtension(narrowedSigned);
+                Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
+            }
+        }
+        else if (_ntadrRuntimeResult)
+        {
+            int ntadrProducer = _ntadrRuntimeProducer;
+            bool remainsOnStack = _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                && outputs[outputs.Length - 1] == ntadrProducer;
+            if (remainsOnStack || indexed)
+            {
+                EmitLoadNametableAddressIntoAX();
+                EmitStoreWordFieldFromAX(addr, indexed);
+                _ntadrRuntimeResult = false;
+                if (!remainsOnStack)
+                {
+                    _runtimeValueInA = false;
+                    _ushortInAX = false;
+                    return;
+                }
+                _verifiedWordResults.Add(ntadrProducer);
+                _runtimeValueInA = true;
+                _ushortInAX = true;
+                _immediateInA = null;
+                return;
+            }
+            // Runtime NTADR_A/B/C/D leaves its low byte in TEMP2 and high byte in TEMP.
+            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP2);
+            Emit(Opcode.STA, AddressMode.Absolute, addr);
+            Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP);
+            Emit(Opcode.STA, AddressMode.Absolute, (ushort)(addr + 1));
+            _ntadrRuntimeResult = false;
+        }
+        else if (immediateWordInAX)
+        {
+            // Folded NTADR_A/B/C/D and other word immediates are already in A (low) and X (high).
+            EmitStoreWordFieldFromAX(addr, indexed);
+        }
+        else if (_runtimeValueInA && _ushortInAX && WordNumericType(NumericType(producer)))
+        {
+            EmitStoreWordFieldFromAX(addr, indexed);
+            if (producer >= 0 && _numericValues?.Outputs[Index] is { Length: > 0 } outputs
+                && outputs[outputs.Length - 1] == producer)
+            {
+                _immediateInA = null;
+                return;
+            }
+        }
+        else if (producer >= 0 && Instructions![producer].GetLdcValue() is int constant && !indexed)
+        {
+            Emit(Opcode.LDA, AddressMode.Immediate, (byte)constant);
+            Emit(Opcode.STA, AddressMode.Absolute, addr);
+            Emit(Opcode.LDA, AddressMode.Immediate, (byte)(constant >> 8));
+            Emit(Opcode.STA, AddressMode.Absolute, (ushort)(addr + 1));
+        }
+        else
+        {
+            if (PureNumericOperand(producer, out _))
+                EmitNumericOperand(producer);
+            else if (_runtimeValueInA
+                && NumericType(producer) is PrimitiveTypeCode.Byte or PrimitiveTypeCode.SByte)
+                EmitNumericExtension(SignedNumericType(NumericType(producer)));
+            else
+                throw new TranspileException(
+                    $"Store to {description} '{fieldName}' at IL_{Instructions?[Index].Offset:X4} " +
+                    "needs a materialized scalar value. Store the source in an explicitly typed " +
+                    "byte, sbyte, short or ushort local first.", MethodName);
+            EmitStoreWordFieldFromAX(addr, indexed);
+        }
+        _runtimeValueInA = false;
+        _ushortInAX = false;
+    }
+
+    /// <summary>
+    /// Stores the word in A:X. An indexed store takes the element offset from the hardware stack.
+    /// </summary>
+    void EmitStoreWordFieldFromAX(ushort addr, bool indexed)
+    {
+        if (!indexed)
+        {
+            Emit(Opcode.STA, AddressMode.Absolute, addr);
+            Emit(Opcode.STX, AddressMode.Absolute, (ushort)(addr + 1));
+            return;
+        }
+        Emit(Opcode.TAY, AddressMode.Implied);
+        Emit(Opcode.STX, AddressMode.ZeroPage, TEMP);
+        Emit(Opcode.PLA, AddressMode.Implied);
+        Emit(Opcode.TAX, AddressMode.Implied);
+        Emit(Opcode.TYA, AddressMode.Implied);
+        Emit(Opcode.STA, AddressMode.AbsoluteX, addr);
+        Emit(Opcode.LDA, AddressMode.ZeroPage, TEMP);
+        Emit(Opcode.STA, AddressMode.AbsoluteX, (ushort)(addr + 1));
+    }
+
+    /// <summary>
+    /// Points the pending struct state at the receiver of the current field access. Another field
+    /// access can sit between the two, as in <c>a.X = b.X</c>.
+    /// </summary>
+    void SelectFieldReceiver()
+    {
+        if (Instructions == null || _numericValues?.Inputs[Index] is not { Length: > 0 } inputs || inputs[0] < 0)
+            return;
+        var receiver = Instructions[inputs[0]];
+        if (receiver.OpCode is ILOpCode.Ldloca or ILOpCode.Ldloca_s)
+        {
+            _pendingStructLocal = receiver.Integer;
+            _pendingStructElement = null;
+        }
+        else if (_structElements.TryGetValue(inputs[0], out var element))
+        {
+            _pendingStructLocal = null;
+            _pendingStructElement = element;
+        }
+        else if (receiver.GetLdlocIndex() is int localIndex && Variables.IsStructLocal(localIndex))
+        {
+            _pendingStructLocal = null;
+            _pendingStructElement = null;
+        }
+    }
+
+    /// <summary>Records a field load, so that its consumers know its type and address.</summary>
+    void RecordStructFieldLoad(string structType, string fieldName, ushort? address, int first)
+    {
+        if (StructFieldTypes.TryGetValue((structType, fieldName), out var type))
+            _structFieldLoads[Index] = (type, address, first);
+    }
+
+    void FinishStructWordLoad(string structType, string fieldName, ushort? address, int first)
+    {
+        RecordStructFieldLoad(structType, fieldName, address, first);
+        _runtimeValueInA = true;
+        _ushortInAX = true;
+        _immediateInA = null;
+        _lastLoadedLocalIndex = null;
+        Stack.Push(0);
+    }
+
     /// <summary>
     /// Handles ldfld: load a value from a struct field on zero page.
     /// IL patterns: (ldloca.s N | ldloc.N), ldfld fieldName
     /// </summary>
     void HandleLdfld(string fieldName)
     {
+        SelectFieldReceiver();
+
         // Handle closure struct field load (from ldarg.0 in closure methods
         // or ldloca.s in main)
         if ((_pendingClosureAccess || _pendingStructLocal == ClosureStructLocalIndex)
@@ -529,18 +649,46 @@ partial class IL2NESWriter
         {
             string structType = ldfldElement.Type;
             int fieldOffset = GetFieldOffset(structType, fieldName);
+            // The index comes right before ldelema, after a local array load or an array reference
+            // that is already on the evaluation stack.
+            int first = Index >= 3 && Instructions?[Index - 3].GetLdlocIndex() != null ? Index - 3 : Index - 2;
+
+            if (IsStructWordField(structType, fieldName))
+            {
+                _pendingStructElement = null;
+                if (ldfldElement.RuntimeIndex)
+                {
+                    ushort lowAddr = (ushort)(ldfldElement.ArrayBase + fieldOffset);
+                    Emit(Opcode.LDA, AddressMode.AbsoluteX, lowAddr);
+                    Emit(Opcode.TAY, AddressMode.Implied);
+                    Emit(Opcode.LDA, AddressMode.AbsoluteX, (ushort)(lowAddr + 1));
+                    Emit(Opcode.TAX, AddressMode.Implied);
+                    Emit(Opcode.TYA, AddressMode.Implied);
+                    FinishStructWordLoad(structType, fieldName, address: null, first);
+                }
+                else
+                {
+                    ushort lowAddr = (ushort)(ldfldElement.ConstantBase!.Value + fieldOffset);
+                    Emit(Opcode.LDA, AddressMode.Absolute, lowAddr);
+                    Emit(Opcode.LDX, AddressMode.Absolute, (ushort)(lowAddr + 1));
+                    FinishStructWordLoad(structType, fieldName, lowAddr, first);
+                }
+                return;
+            }
 
             if (ldfldElement.RuntimeIndex)
             {
                 // Variable index: X holds element offset, use AbsoluteX
-                ushort fieldAddr = (ushort)(_structArrayBaseForRuntimeIndex + fieldOffset);
+                ushort fieldAddr = (ushort)(ldfldElement.ArrayBase + fieldOffset);
                 Emit(Opcode.LDA, AddressMode.AbsoluteX, fieldAddr);
+                RecordStructFieldLoad(structType, fieldName, address: null, first);
             }
             else
             {
                 // Constant index: ConstantBase has the element base
                 ushort fieldAddr = (ushort)(ldfldElement.ConstantBase!.Value + fieldOffset);
                 Emit(Opcode.LDA, AddressMode.Absolute, fieldAddr);
+                RecordStructFieldLoad(structType, fieldName, fieldAddr, first);
             }
 
             _pendingStructElement = null;
@@ -552,6 +700,7 @@ partial class IL2NESWriter
 
         {
             int localIndex;
+            bool fromAddress = _pendingStructLocal is not null;
             if (_pendingStructLocal is not null)
             {
                 localIndex = _pendingStructLocal.Value;
@@ -574,7 +723,19 @@ partial class IL2NESWriter
             int fieldOffset = GetFieldOffset(structType, fieldName);
             ushort fieldAddr = (ushort)(baseAddr + fieldOffset);
 
+            if (IsStructWordField(structType, fieldName))
+            {
+                // WriteLdloc has already preserved the pending value for a receiver loaded by value.
+                if (fromAddress)
+                    PreservePendingValueBeforeFieldLoad();
+                Emit(Opcode.LDA, AddressMode.Absolute, fieldAddr);
+                Emit(Opcode.LDX, AddressMode.Absolute, (ushort)(fieldAddr + 1));
+                FinishStructWordLoad(structType, fieldName, fieldAddr, first: Index - 1);
+                return;
+            }
+
             Emit(Opcode.LDA, AddressMode.Absolute, fieldAddr);
+            RecordStructFieldLoad(structType, fieldName, fieldAddr, first: Index - 1);
             _runtimeValueInA = true;
             _immediateInA = null;
 

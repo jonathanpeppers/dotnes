@@ -128,6 +128,7 @@ partial class IL2NESWriter
         {
             ILOpCode.Ldsfld when instruction.String is string field
                 && _numericFields != null && _numericFields.TryGetValue(field, out var fieldType) => fieldType,
+            ILOpCode.Ldfld when _structFieldLoads.TryGetValue(producer, out var structField) => structField.Type,
             ILOpCode.Ldfld when instruction.String is string closureField
                 && _numericClosureFields != null && _numericClosureFields.TryGetValue(closureField, out var closureType) => closureType,
             ILOpCode.Conv_i1 => PrimitiveTypeCode.SByte,
@@ -210,6 +211,13 @@ partial class IL2NESWriter
             return StaticFieldAddresses.ContainsKey(field) && !_staticFieldArrayLocals.ContainsKey(field)
                 && NumericType(producer) is PrimitiveTypeCode.Byte or PrimitiveTypeCode.SByte
                     or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16;
+        if (_structFieldLoads.TryGetValue(producer, out var structField))
+        {
+            if (structField.Address == null)
+                return false;
+            first = structField.First;
+            return true;
+        }
         if (instruction.OpCode == ILOpCode.Ldfld && instruction.String is string closureField)
         {
             if (_numericValues.Inputs[producer].Length == 1
@@ -300,6 +308,14 @@ partial class IL2NESWriter
                 Emit(Opcode.LDX, AddressMode.Absolute, (ushort)(address + 1));
             else
                 EmitNumericExtension(NumericType(producer) == PrimitiveTypeCode.SByte);
+        }
+        else if (_structFieldLoads.TryGetValue(producer, out var structField))
+        {
+            Emit(Opcode.LDA, AddressMode.Absolute, structField.Address!.Value);
+            if (WordNumericType(structField.Type))
+                Emit(Opcode.LDX, AddressMode.Absolute, (ushort)(structField.Address.Value + 1));
+            else
+                EmitNumericExtension(SignedNumericType(structField.Type));
         }
         else if (instruction.OpCode == ILOpCode.Ldfld && instruction.String is string closureField)
         {
@@ -500,6 +516,12 @@ partial class IL2NESWriter
         if (instruction.OpCode == ILOpCode.Ldsfld && instruction.String is string field
             && StaticFieldAddresses.TryGetValue(field, out address))
             return true;
+        if (_structFieldLoads.TryGetValue(producer, out var structField))
+        {
+            // The type check above leaves only word fields.
+            address = structField.Address ?? 0;
+            return structField.Address != null;
+        }
         if (instruction.OpCode == ILOpCode.Ldfld && instruction.String is string closureField
             && ClosureFieldAddresses.TryGetValue(closureField, out address))
             return true;
@@ -635,18 +657,30 @@ partial class IL2NESWriter
         if (!signed && (!wordResult && !word
             || WordNumericType(leftType) && Instructions[rhs].GetLdcValue().HasValue))
             return false;
+        bool leftInAX = false;
         if (!TryNumericOperands(out int left, out int right))
         {
-            if (wordResult && _runtimeValueInA && !_ushortInAX
+            if (IsStructWordLoad(rhs) || IsStructWordLoad(lhs) && !Instructions[rhs].GetLdcValue().HasValue)
+            {
+                if (!TryKeepWordForStructOperand(lhs, rhs))
+                    throw new TranspileException(
+                        $"Arithmetic at IL_{Instructions[Index].Offset:X4} needs materialized operands. " +
+                        "Store each operand in an explicitly typed byte, sbyte, short or ushort local first.", MethodName);
+                leftInAX = true;
+                left = lhs;
+                right = rhs;
+            }
+            else if (wordResult && _runtimeValueInA && !_ushortInAX
                 && Instructions[rhs].GetLdcValue().HasValue)
             {
                 EmitNumericExtension(SignedNumericType(leftType));
                 _ushortInAX = true;
             }
-            return false;
+            if (!leftInAX)
+                return false;
         }
 
-        if (leftType == PrimitiveTypeCode.Byte && rightType == PrimitiveTypeCode.Byte)
+        if (!leftInAX && leftType == PrimitiveTypeCode.Byte && rightType == PrimitiveTypeCode.Byte)
         {
             EmitUnsignedByteOperand(Opcode.LDA, left);
             Emit(isAdd ? Opcode.CLC : Opcode.SEC, AddressMode.Implied);
@@ -659,7 +693,8 @@ partial class IL2NESWriter
         }
         else
         {
-            EmitNumericOperand(left);
+            if (!leftInAX)
+                EmitNumericOperand(left);
             Emit(Opcode.STA, AddressMode.ZeroPage, TEMP);
             Emit(Opcode.STX, AddressMode.ZeroPage, TEMP2);
             EmitNumericOperand(right);
@@ -696,6 +731,35 @@ partial class IL2NESWriter
         return true;
     }
 
+    bool IsStructWordLoad(int producer) =>
+        _structFieldLoads.TryGetValue(producer, out var field) && WordNumericType(field.Type);
+
+    /// <summary>
+    /// Keeps a computed left operand in A:X by removing the load of the pure right operand that follows it.
+    /// </summary>
+    bool TryKeepWordForStructOperand(int lhs, int rhs)
+    {
+        if (!PureNumericOperand(rhs, out int first) || lhs + 1 != first || rhs + 1 != Index
+            || ILBranchTargets.HasEntryAfter(Instructions!, lhs, Index)
+            || _numericValues!.Escapes[lhs] || _numericValues.Consumers[lhs].Count != 1)
+            return false;
+        int offset = Instructions![first].Offset;
+        if (!_numericRuntimeAtILOffset.TryGetValue(offset, out bool runtime) || !runtime
+            || !_numericWordAtILOffset.TryGetValue(offset, out bool word)
+            || !word && NumericType(lhs) is not (PrimitiveTypeCode.Byte or PrimitiveTypeCode.SByte)
+            || !_blockCountAtILOffset.TryGetValue(offset, out int blockStart))
+            return false;
+        RemoveLastInstructions(GetBufferedBlockCount() - blockStart);
+        _argStackAdjust = _numericArgAdjust[offset];
+        CurrentBlock!.SetNextLabel(InstructionLabel(offset));
+        if (!word)
+            EmitNumericExtension(SignedNumericType(NumericType(lhs)));
+        _savedState = SavedValueState.None;
+        _lastLoadedLocalIndex = null;
+        _lastStaticFieldAddress = null;
+        return true;
+    }
+
     void EmitUnsignedByteOperand(Opcode opcode, int producer)
     {
         var instruction = Instructions![producer];
@@ -710,6 +774,8 @@ partial class IL2NESWriter
         }
         else if (instruction.OpCode == ILOpCode.Ldsfld && instruction.String is string field)
             Emit(opcode, AddressMode.Absolute, StaticFieldAddresses[field]);
+        else if (_structFieldLoads.TryGetValue(producer, out var structField))
+            Emit(opcode, AddressMode.Absolute, structField.Address!.Value);
         else if (instruction.OpCode == ILOpCode.Ldfld && instruction.String is string closureField)
             Emit(opcode, AddressMode.Absolute, ClosureFieldAddresses[closureField]);
         else if (instruction.OpCode is ILOpCode.Conv_i1 or ILOpCode.Conv_u1 or ILOpCode.Conv_i2 or ILOpCode.Conv_u2)

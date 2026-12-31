@@ -287,8 +287,10 @@ partial class IL2NESWriter
                 $"ldelema: no array local or pending struct array base (Index={Index}, Index-2={arrayInstr.OpCode})");
         }
 
-        // Remove the LDA instructions emitted by WriteLdloc (array) and WriteLdc (index)
-        int arrayILOffset = arrayInstr.Offset;
+        // Remove the LDA instructions emitted by WriteLdloc (array) and WriteLdc (index).
+        // An array reference that is still on the evaluation stack has no load of its own:
+        // the instruction before the index belongs to the previous statement.
+        int arrayILOffset = arrayLocalIdx != null || arrayInstr.OpCode == ILOpCode.Dup ? arrayInstr.Offset : indexInstr.Offset;
         if (_blockCountAtILOffset.TryGetValue(arrayILOffset, out int blockCountAtArray))
         {
             int instrToRemove = GetBufferedBlockCount() - blockCountAtArray;
@@ -314,14 +316,14 @@ partial class IL2NESWriter
                     && Instructions[consumer].OpCode == ILOpCode.Stfld
                     && _numericValues.Inputs[consumer].Length == 2
                     && _numericValues.Inputs[consumer][0] == Index
-                    && !(consumer == Index + 2 && (Instructions[Index + 1].GetLdcValue() != null || Instructions[Index + 1].GetLdlocIndex() != null));
+                    && (IsStructWordField(structType, Instructions[consumer].String)
+                        || !(consumer == Index + 2 && (Instructions[Index + 1].GetLdcValue() != null || Instructions[Index + 1].GetLdlocIndex() != null)));
                 if (saveOffsetOnStack)
                     Emit(Opcode.PHA, AddressMode.Implied);
                 else
                     Emit(Opcode.TAX, AddressMode.Implied);
 
-                _pendingStructElement = new PendingStructElement(structType, ConstantBase: null, RuntimeIndex: true, OffsetOnHardwareStack: saveOffsetOnStack);
-                _structArrayBaseForRuntimeIndex = arrayBase;
+                _pendingStructElement = new PendingStructElement(structType, ConstantBase: null, RuntimeIndex: true, OffsetOnHardwareStack: saveOffsetOnStack, ArrayBase: arrayBase);
             }
             else
             {
@@ -334,6 +336,7 @@ partial class IL2NESWriter
             ushort elementBase = (ushort)(arrayBase + index * structSize);
             _pendingStructElement = new PendingStructElement(structType, elementBase, RuntimeIndex: false);
         }
+        _structElements[Index] = _pendingStructElement.Value;
 
         _runtimeValueInA = false;
         _lastLoadedLocalIndex = null;

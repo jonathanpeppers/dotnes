@@ -415,6 +415,21 @@ partial class IL2NESWriter : NESWriter
     /// </summary>
     public Dictionary<(string StructType, string FieldName), int> BufferFieldSizes { get; init; } = new();
 
+    /// <summary>
+    /// The types of the 8-bit and 16-bit integer fields of user-defined structs.
+    /// </summary>
+    public Dictionary<(string StructType, string FieldName), PrimitiveTypeCode> StructFieldTypes { get; init; } = new();
+
+    /// <summary>
+    /// The struct fields loaded so far, keyed by the index of their <c>ldfld</c>.
+    /// <c>Address</c> is null for a struct array element with a runtime index, and
+    /// <c>First</c> is the first instruction of the receiver.
+    /// </summary>
+    readonly Dictionary<int, (PrimitiveTypeCode Type, ushort? Address, int First)> _structFieldLoads = new();
+
+    /// <summary>The struct array elements addressed so far, keyed by the index of their <c>ldelema</c>.</summary>
+    readonly Dictionary<int, PendingStructElement> _structElements = new();
+
     // ── Pending struct state ─────────────────────────────────────────
     // _pendingStructLocal is set by ldloca.s for simple struct locals.
     // _pendingStructElement consolidates the former _pendingStructElementType,
@@ -486,7 +501,9 @@ partial class IL2NESWriter : NESWriter
         /// <summary>When true, X holds the runtime element offset; use AbsoluteX addressing.</summary>
         bool RuntimeIndex,
         /// <summary>When true, the runtime element offset was pushed via PHA and must be popped into X at stfld.</summary>
-        bool OffsetOnHardwareStack = false
+        bool OffsetOnHardwareStack = false,
+        /// <summary>The address of element 0 for runtime-index access.</summary>
+        ushort ArrayBase = 0
     );
 
     /// <summary>
@@ -511,12 +528,6 @@ partial class IL2NESWriter : NESWriter
         /// <summary>Element address for constant-index access; null for runtime-index.</summary>
         ushort? ConstantElementAddress
     );
-
-    /// <summary>
-    /// Base address of the struct array for variable-index ldelema.
-    /// stfld/ldfld computes field address as this + fieldOffset, then uses ,X.
-    /// </summary>
-    ushort _structArrayBaseForRuntimeIndex;
 
     /// <summary>
     /// Cumulative bytes allocated for locals in NES RAM ($0325+).
