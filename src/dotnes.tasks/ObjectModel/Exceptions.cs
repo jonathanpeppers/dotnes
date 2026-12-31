@@ -11,10 +11,22 @@ public class TranspileException : Exception
     /// </summary>
     public string? MethodName { get; }
 
+    /// <summary>
+    /// The IL offset in that method, if available. It is negative for an instruction
+    /// that the transpiler inserted.
+    /// </summary>
+    public int? ILOffset { get; }
+
     public TranspileException(string message, string? methodName = null)
         : base(FormatMessage(message, methodName))
     {
         MethodName = methodName;
+    }
+
+    public TranspileException(string message, string? methodName, int ilOffset)
+        : this(message, methodName)
+    {
+        ILOffset = ilOffset;
     }
 
     static string FormatMessage(string message, string? methodName)

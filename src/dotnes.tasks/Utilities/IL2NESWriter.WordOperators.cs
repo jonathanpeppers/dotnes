@@ -47,7 +47,7 @@ partial class IL2NESWriter
         else
             throw new TranspileException(
                 $"Word {instruction.OpCode} at IL_{instruction.Offset:X4} needs materialized operands. " +
-                "Store each operand in an explicitly typed byte, sbyte, short or ushort local.", MethodName);
+                "Store each operand in an explicitly typed byte, sbyte, short or ushort local.", MethodName, instruction.Offset);
         Emit(Opcode.STA, AddressMode.ZeroPage, TEMP2);
         Emit(Opcode.STX, AddressMode.ZeroPage, TEMP3);
     }
@@ -164,7 +164,7 @@ partial class IL2NESWriter
         if (SignedNumericType(NumericType(lhs)) || SignedNumericType(NumericType(rhs)))
             throw new TranspileException(
                 $"Signed {instruction.OpCode} at IL_{instruction.Offset:X4} is not supported " +
-                "by the unsigned word routine. Use a supported signed operation instead.", MethodName);
+                "by the unsigned word routine. Use a supported signed operation instead.", MethodName, instruction.Offset);
         if (rhs >= 0 && !Instructions![rhs].GetLdcValue().HasValue && NumericType(rhs) == PrimitiveTypeCode.Byte)
         {
             EmitWordDivisionByRuntimeByte(instruction);
@@ -173,7 +173,7 @@ partial class IL2NESWriter
         if (rhs < 0 || Instructions![rhs].GetLdcValue() is not int divisor || divisor <= 0 || divisor > ushort.MaxValue)
             throw new TranspileException(
                 $"Word {instruction.OpCode} at IL_{instruction.Offset:X4} requires a positive constant divisor " +
-                "in the range 1..65535 or a nonzero byte divisor. Runtime word divisors are not supported.", MethodName);
+                "in the range 1..65535 or a nonzero byte divisor. Runtime word divisors are not supported.", MethodName, instruction.Offset);
         // Retain the existing compact division when its eight-bit remainder is sufficient.
         if (instruction.OpCode == ILOpCode.Div && _ushortInAX
             && (divisor <= 128 || (divisor & (divisor - 1)) == 0))

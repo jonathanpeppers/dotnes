@@ -44,6 +44,8 @@ partial class Transpiler
             if (isEntryPoint || methodName == "Main" || methodName == "<Main>$")
             {
                 ReadNumericTypes(methodDef, "main");
+                if (isEntryPoint || !_methodHandles.ContainsKey("main"))
+                    _methodHandles["main"] = h;
                 // Parse exception regions (try/finally) before yielding instructions
                 MainExceptionRegions = ParseExceptionRegions(methodDef);
 
@@ -105,6 +107,7 @@ partial class Transpiler
                 ReadNumericTypes(methodDef, cleanName);
                 var instructions = ReadMethodBody(methodDef, arrayValues).ToArray();
                 UserMethods[cleanName] = instructions;
+                _methodHandles[cleanName] = h;
                 _userMethodDefinitions[cleanName] = methodDef;
                 RecordByteHelperDefinition(cleanName, methodDef);
 

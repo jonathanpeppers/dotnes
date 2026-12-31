@@ -264,6 +264,8 @@ while (true)
 ```
 
 This produces a `TranspileException` identifying the method, local and IL offset.
+When the project has a portable or embedded PDB, `dotnet build` reports arithmetic
+errors like this one at the C# source line.
 Use an explicit supported storage type only when its range and truncation
 semantics match the program's intent:
 
