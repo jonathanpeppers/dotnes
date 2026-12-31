@@ -1874,7 +1874,7 @@ partial class IL2NESWriter
                     && _numericTypes.Locals[operand] is PrimitiveTypeCode.Boolean or PrimitiveTypeCode.Byte
                         or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16)
                     throw new TranspileException(
-                        $"Taking the address of scalar local {operand} at IL_{instruction.Offset:X4} is not supported. " +
+                        $"Taking the address of scalar local {operand} at IL_{instruction.SourceOffset:X4} is not supported. " +
                         "Generic scalar by-reference access does not have a NES calling convention. " +
                         "Use byte/sbyte value parameters or explicit native memory interfaces instead.", MethodName);
                 if (ClosureStructLocalIndex >= 0 && operand == ClosureStructLocalIndex

@@ -101,7 +101,7 @@ static class ILExpressionSpiller
                 int offset = first ? instruction.Offset : nextOffset--;
                 first = false;
                 if (Rematerialize(producer))
-                    result.Add(instructions[producer] with { Offset = offset });
+                    result.Add(instructions[producer] with { Offset = offset, OriginalOffset = instructions[producer].SourceOffset });
                 else
                     result.Add(new ILInstruction(ILOpCode.Ldloc_s, offset, locals[producer]));
             }
@@ -160,10 +160,10 @@ static class ILExpressionSpiller
             var bytes = ILValueAnalysis.GetBranchTargets(instruction)
                 .SelectMany(target => BitConverter.GetBytes(target - offset - 5 - count * 4))
                 .ToImmutableArray();
-            return instruction with { Offset = offset, Bytes = bytes };
+            return instruction with { Offset = offset, OriginalOffset = instruction.SourceOffset, Bytes = bytes };
         }
         if (ILValueAnalysis.GetBranchTarget(instruction) is not int target)
-            return instruction with { Offset = offset };
+            return instruction with { Offset = offset, OriginalOffset = instruction.SourceOffset };
 
         // Synthetic offsets need not be near the target. Promote a short
         // branch so its IL displacement is not truncated.
@@ -185,6 +185,12 @@ static class ILExpressionSpiller
             ILOpCode.Leave_s => ILOpCode.Leave,
             _ => instruction.OpCode
         };
-        return instruction with { OpCode = op, Offset = offset, Integer = target - offset - 5 };
+        return instruction with
+        {
+            OpCode = op,
+            Offset = offset,
+            OriginalOffset = instruction.SourceOffset,
+            Integer = target - offset - 5
+        };
     }
 }

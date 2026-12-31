@@ -46,7 +46,28 @@ public sealed class SourceLocationTests : IDisposable
         }
         """;
 
+    // The operands of the division on line 3 are computed first, which moves the division.
+    const string SpilledSource = """
+        using NES;
+        using static NES.NESLib;
+        ushort result = (ushort)(rand16() / rand16());
+        vram_adr(result);
+        while (true) ;
+        """;
+
+    const string SignedShiftSource = """
+        using NES;
+        using static NES.NESLib;
+        sbyte value = (sbyte)peek(0x6000);
+        byte count = peek(0x6001);
+        poke(0x6002, 1);
+        poke(0x6000, (byte)(value >> count));
+        while (true) ;
+        """;
+
     [Theory]
+    [InlineData(SpilledSource, OptimizationLevel.Debug, 3)]
+    [InlineData(SpilledSource, OptimizationLevel.Release, 3)]
     [InlineData(MainSource, OptimizationLevel.Debug, 6)]
     [InlineData(MainSource, OptimizationLevel.Release, 6)]
     [InlineData(MethodSource, OptimizationLevel.Debug, 10)]
@@ -61,6 +82,17 @@ public sealed class SourceLocationTests : IDisposable
         Assert.Equal(SourcePath, location.Value.File);
         Assert.Equal(line, location.Value.Line);
         Assert.Contains($"IL_{error.ILOffset:X4}", error.Message);
+    }
+
+    [Theory]
+    [InlineData(OptimizationLevel.Debug)]
+    [InlineData(OptimizationLevel.Release)]
+    public void SignedRuntimeShiftPointsToTheSourceLine(OptimizationLevel optimization)
+    {
+        Compile(SignedShiftSource, DebugInformationFormat.PortablePdb, optimization);
+
+        Assert.Equal(6, Locate(out var error)?.Line);
+        Assert.Contains("shift", error.Message);
     }
 
     [Fact]

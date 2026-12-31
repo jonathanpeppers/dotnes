@@ -37,7 +37,10 @@ static class ArrayReferenceLowering
         void Replace(int index, params ILInstruction[] sequence)
         {
             replacements.Add(index, sequence.Select((instruction, i) =>
-                ILExpressionSpiller.Relocate(instruction, i == 0 ? instructions[index].Offset : nextOffset--)).ToArray());
+                ILExpressionSpiller.Relocate(instruction, i == 0 ? instructions[index].Offset : nextOffset--) with
+                {
+                    OriginalOffset = instructions[index].SourceOffset
+                }).ToArray());
         }
 
         var nop = new ILInstruction(ILOpCode.Nop);

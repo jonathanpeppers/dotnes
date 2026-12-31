@@ -24,6 +24,7 @@ partial class IL2NESWriter
             Instructions[Index + 4].OpCode != ILOpCode.Conv_u1)
             return;
 
+        int shiftOffset = Instructions[Index + 3].SourceOffset;
         var count = Instructions[Index];
         bool isScalarLoad = count.GetLdlocIndex() is int localIndex &&
             Locals.TryGetValue(localIndex, out var local) && local.Address.HasValue &&
@@ -40,7 +41,7 @@ partial class IL2NESWriter
             valueIndex--;
         var value = Instructions[valueIndex];
         if (value.GetLdcValue() is < 0)
-            throw new TranspileException("Variable shifts of negative integer constants are not supported.", MethodName);
+            throw new TranspileException("Variable shifts of negative integer constants are not supported.", MethodName, shiftOffset);
         if (value.GetLdlocIndex() is not null || NumericArgIndex(value) is not null
             || value.OpCode == ILOpCode.Ldsfld)
         {
@@ -50,13 +51,13 @@ partial class IL2NESWriter
             if (!explicitlyUnsigned && SignedNumericType(type))
                 throw new TranspileException(
                     "Variable shifts of signed values require a constant count. Runtime signed shift counts " +
-                    "are not supported by the NES numeric backend.", MethodName);
+                    "are not supported by the NES numeric backend.", MethodName, shiftOffset);
             if (type is not (PrimitiveTypeCode.Byte or PrimitiveTypeCode.Boolean or PrimitiveTypeCode.UInt16)
                 && !explicitlyUnsigned)
                 throw new TranspileException(
                     $"Variable shifts require a proven byte/ushort source; source type '{type?.ToString() ?? "unknown"}' " +
                     "is not supported here. Use an explicit supported conversion only if its truncation is intended.",
-                    MethodName);
+                    MethodName, shiftOffset);
         }
         if (ILBranchTargets.HasEntryAfter(Instructions, valueIndex, Index) ||
             (value.GetLdcValue() is null && value.GetLdlocIndex() is null &&
@@ -66,7 +67,7 @@ partial class IL2NESWriter
             && !HasVerifiedPromotedNumericProducer(valueIndex)))
             throw new TranspileException(
                 "Variable shifts of promoted arithmetic expressions are not supported. Explicitly truncate to byte, or use supported 16-bit operands before shifting.",
-                MethodName);
+                MethodName, shiftOffset);
 
         // C# masks an int shift count with 31. Preserve the promoted value before
         // evaluating that count; its tracked Stack entry is not a runtime value.

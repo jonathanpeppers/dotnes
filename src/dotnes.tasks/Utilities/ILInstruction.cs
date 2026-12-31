@@ -11,6 +11,17 @@ record ILInstruction(ILOpCode OpCode, int Offset = 0, int? Integer = null, strin
     internal (int ArgumentCount, bool ReturnsValue)? CallSignature { get; init; }
 
     /// <summary>
+    /// The offset in the method's IL of an instruction that was moved within that method.
+    /// </summary>
+    internal int? OriginalOffset { get; init; }
+
+    /// <summary>
+    /// The offset to report for this instruction. It is negative when the instruction
+    /// has no counterpart in the method's IL.
+    /// </summary>
+    internal int SourceOffset => OriginalOffset ?? Offset;
+
+    /// <summary>
     /// Primitive type of the call target's last parameter, or <c>null</c> for arrays,
     /// references, and structs.
     /// </summary>
