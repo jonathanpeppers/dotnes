@@ -8,25 +8,8 @@ partial class Transpiler
     /// <summary>
     /// NESLib methods that control FamiTone2 music. The linked driver implements them (cc65 convention: _name).
     /// </summary>
-    internal static bool IsFamiToneControl(string method) =>
-        method is nameof(NESLib.music_play) or nameof(NESLib.music_pause) or nameof(NESLib.music_stop);
-
-    /// <summary>
-    /// The labels that calls can resolve to within a block from a linked assembly file.
-    /// </summary>
-    static IEnumerable<string> DefinedLabels(Block block)
-    {
-        if (block.Label != null)
-            yield return block.Label;
-        for (int i = 0; i < block.Count; i++)
-        {
-            if (block.GetLabelAt(i) is string label)
-                yield return label;
-        }
-        // Aliases are stored as "alias" or "alias=target"
-        foreach (string alias in block.AdditionalLabels ?? [])
-            yield return alias.Split('=')[0];
-    }
+    internal static readonly string[] FamiToneControls =
+        [nameof(NESLib.music_play), nameof(NESLib.music_pause), nameof(NESLib.music_stop)];
 
     void ValidateNativeRenderer(ILInstruction[] instructions)
     {

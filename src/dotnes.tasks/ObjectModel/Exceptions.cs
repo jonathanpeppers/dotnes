@@ -33,9 +33,17 @@ public class UnresolvedLabelException : Exception
     public string Label { get; }
 
     public UnresolvedLabelException(string label)
-        : base($"Unresolved label: '{label}'")
+        : base(FormatMessage(label))
     {
         Label = label;
+    }
+
+    static string FormatMessage(string label)
+    {
+        string message = $"Unresolved label: '{label}'";
+        if (Transpiler.FamiToneControls.Any(name => label == $"_{name}"))
+            message += $". '{label.Substring(1)}' needs a linked FamiTone2 driver: add its .s file to the project.";
+        return message;
     }
 }
 

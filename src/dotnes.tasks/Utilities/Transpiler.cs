@@ -389,6 +389,9 @@ partial class Transpiler : IDisposable
             reflectionCache.RegisterExternMethod(kvp.Key, kvp.Value.argCount, kvp.Value.hasReturnValue);
             program.RegisterExternSymbol(kvp.Key);
         }
+        var famiToneControls = FamiToneControls.Where(UsedMethods.Contains).ToArray();
+        foreach (string name in famiToneControls)
+            program.RegisterExternSymbol(name);
         foreach (var kvp in NumericTypes)
         {
             if ((UserMethodMetadata.ContainsKey(kvp.Key) || ExternMethods.ContainsKey(kvp.Key))
@@ -778,8 +781,6 @@ partial class Transpiler : IDisposable
         // Parse and add extern code blocks from .s assembly files using ca65 assembler
         int externBlocksTotalSize = 0;
         bool hasNativeCode = _prgBankAssets.Count > 0;
-        var famiToneControls = UsedMethods.Where(IsFamiToneControl).OrderBy(name => name, StringComparer.Ordinal).ToArray();
-        var nativeLabels = new HashSet<string>(StringComparer.Ordinal);
         if (ExternMethods.Count > 0 || famiToneControls.Length > 0)
         {
             foreach (var assemblyFile in _assemblyFiles)
@@ -791,8 +792,6 @@ partial class Transpiler : IDisposable
                     foreach (var block in blocks)
                     {
                         program.AddNativeBlock(block);
-                        if (famiToneControls.Length > 0)
-                            nativeLabels.UnionWith(DefinedLabels(block));
                         hasNativeCode = true;
                         externBlocksTotalSize += block.Size;
                         _logger.WriteLine($"Extern block '{block.Label}': {block.Size} bytes");
@@ -806,15 +805,6 @@ partial class Transpiler : IDisposable
                     _logger.WriteLine($"Assembly import: {importName}");
                 }
             }
-        }
-
-        foreach (string method in famiToneControls)
-        {
-            string symbol = $"_{method}";
-            if (!nativeLabels.Contains(symbol))
-                throw new TranspileException(
-                    $"'{method}' needs a linked FamiTone2 driver, but no assembly file defines '{symbol}'. " +
-                    "Add the driver's .s file to the project.");
         }
 
         // Get local count from writer

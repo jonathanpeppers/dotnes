@@ -243,8 +243,11 @@ public class FunctionsTests : RoslynTests
     [InlineData("music_stop()", "_music_stop")]
     public void FamiToneControlWithoutADriverNamesTheMissingSymbol(string call, string symbol)
     {
-        var ex = Assert.Throws<TranspileException>(() => BuildProgram($"{call}; while (true) ;", out _));
+        using var transpiler = BuildProgram($"{call}; while (true) ;", out var program);
+        var ex = Assert.Throws<UnresolvedLabelException>(() => program.ToBytes());
+        Assert.Equal(symbol, ex.Label);
         Assert.Contains($"'{symbol}'", ex.Message);
+        Assert.Contains("FamiTone2 driver", ex.Message);
     }
 
     [Theory]
@@ -255,9 +258,10 @@ public class FunctionsTests : RoslynTests
         // An export without a definition is missing too
         using var driver = DriverFile(FamiToneDriver.Replace(".export _music_play,_music_stop,_music_pause", exports)
             .Replace("_music_pause=FamiToneMusicPause", ""));
-        var ex = Assert.Throws<TranspileException>(() => BuildProgram(
-            "music_play(0); music_pause(true); while (true) ;", out _, [driver]));
-        Assert.Contains("'_music_pause'", ex.Message);
+        using var transpiler = BuildProgram("music_play(0); music_pause(true); while (true) ;", out var program, [driver]);
+        var ex = Assert.Throws<UnresolvedLabelException>(() => program.ToBytes());
+        Assert.Equal("_music_pause", ex.Label);
+        Assert.Contains("FamiTone2 driver", ex.Message);
     }
 
     [Theory]
@@ -271,6 +275,25 @@ public class FunctionsTests : RoslynTests
         Assert.Equal(["_music_stop"], CalledLabels(program.GetBlock("main")!));
         Assert.Contains("_music_stop", program.GetLabels().Keys);
         Assert.NotEmpty(program.ToBytes());
+    }
+
+    [Fact]
+    public void FamiToneControlAndUserMethodOfTheSameNameAreDifferentTargets()
+    {
+        using var driver = DriverFile(FamiToneDriver);
+        using var transpiler = BuildProgram(
+            """
+            music_stop();
+            NESLib.music_stop();
+            while (true) ;
+            static void music_stop() => ppu_off();
+            """, out var program, [driver]);
+
+        Assert.Equal(["music_stop", "_music_stop"], CalledLabels(program.GetBlock("main")!));
+        Assert.NotEmpty(program.ToBytes());
+        var labels = program.GetLabels();
+        Assert.Equal(labels["FamiToneMusicStop"], labels["_music_stop"]);
+        Assert.NotEqual(labels["_music_stop"], labels["music_stop"]);
     }
 
     [Fact]

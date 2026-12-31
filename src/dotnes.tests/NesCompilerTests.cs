@@ -252,6 +252,23 @@ public class NesCompilerTests(ITestOutputHelper output) : RoslynTests(output)
         Assert.Equal(new byte[] { 0x20, 0x00, 0x60 }, program.GetMainBlock()[..3]);
     }
 
+    [Theory]
+    [InlineData("_music_stop")]
+    [InlineData("music_stop")]
+    public void FamiToneControlCanBeBoundAfterCompilation(string label)
+    {
+        Program6502 program;
+        using (var assembly = CompileAssembly("music_stop(); while (true) ;"))
+            program = NesCompiler.Compile(assembly);
+
+        var exception = Assert.Throws<UnresolvedLabelException>(() => program.ToBytes());
+        Assert.Equal("_music_stop", exception.Label);
+        program.DefineExternalLabel(label, 0x6000);
+        program.ResolveAddresses();
+        Assert.NotEmpty(program.ToBytes());
+        Assert.Equal(new byte[] { 0x20, 0x00, 0x60 }, program.GetMainBlock()[..3]);
+    }
+
     [Fact]
     public void NativeDataReferencesCanBeBoundAfterCompilation()
     {

@@ -10,6 +10,12 @@ class ReflectionCache
     readonly HashSet<string> _externMethods = new(StringComparer.Ordinal);
     readonly HashSet<string> _wordReturns = new(StringComparer.Ordinal);
 
+    public ReflectionCache()
+    {
+        foreach (string name in Transpiler.FamiToneControls)
+            RegisterExternMethod($"_{name}", GetMethod(name).GetParameters().Length, hasReturnValue: false);
+    }
+
     public void RegisterWordReturn(string name) => _wordReturns.Add(name);
 
     public void RegisterUserMethod(string name, int argCount, bool hasReturnValue)
