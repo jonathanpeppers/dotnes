@@ -391,7 +391,13 @@ partial class Transpiler : IDisposable
         }
         var famiToneControls = FamiToneControls.Where(UsedMethods.Contains).ToArray();
         foreach (string name in famiToneControls)
+        {
+            if (UserMethodMetadata.ContainsKey($"_{name}"))
+                throw new TranspileException(
+                    $"The method '_{name}' has the same label as the FamiTone2 driver's routine for NESLib.{name}. Rename the method.",
+                    $"_{name}");
             program.RegisterExternSymbol(name);
+        }
         foreach (var kvp in NumericTypes)
         {
             if ((UserMethodMetadata.ContainsKey(kvp.Key) || ExternMethods.ContainsKey(kvp.Key))

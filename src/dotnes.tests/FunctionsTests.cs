@@ -324,6 +324,61 @@ public class FunctionsTests : RoslynTests
     }
 
     [Fact]
+    public void ExternWithAPrefixedNameDoesNotFallBackToTheFamiToneControl()
+    {
+        using var driver = DriverFile(FamiToneDriver);
+        using var transpiler = BuildProgram(
+            """
+            _music_stop();
+            NESLib.music_stop();
+            while (true) ;
+            static extern void _music_stop();
+            """, out var program, [driver]);
+
+        var ex = Assert.Throws<UnresolvedLabelException>(() => program.ToBytes());
+        Assert.Equal("__music_stop", ex.Label);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UserMethodWithTheLabelOfAFamiToneControlIsRejected(bool linked)
+    {
+        using var driver = DriverFile(FamiToneDriver);
+        var ex = Assert.Throws<TranspileException>(() => BuildProgram(
+            """
+            _music_stop();
+            NESLib.music_stop();
+            while (true) ;
+            static void _music_stop() => ppu_off();
+            """, out _, linked ? [driver] : []));
+        Assert.Contains("'_music_stop'", ex.Message);
+        Assert.Contains("NESLib.music_stop", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("nmi_set_callback", "")]
+    [InlineData("irq_set_callback", "")]
+    [InlineData("nmi_set_callback", "static extern void music_stop();")]
+    public void FamiToneControlCanBeACallback(string setter, string externs)
+    {
+        using var driver = DriverFile(FamiToneDriver);
+        using var transpiler = BuildProgram(
+            $$"""
+            unsafe { {{setter}}(&NESLib.music_stop); }
+            while (true) ;
+            {{externs}}
+            """, out var program, [driver], allowUnsafe: true);
+
+        var operands = program.GetBlock("main")!.InstructionsWithLabels.Select(i => i.Instruction.Operand).ToArray();
+        Assert.Contains(operands, operand => operand is LowByteOperand { Label: "_music_stop" });
+        Assert.Contains(operands, operand => operand is HighByteOperand { Label: "_music_stop" });
+        Assert.NotEmpty(program.ToBytes());
+        var labels = program.GetLabels();
+        Assert.Equal(labels["FamiToneMusicStop"], labels["_music_stop"]);
+    }
+
+    [Fact]
     public void ThreeParameterFunction()
     {
         // Function with 3 byte parameters

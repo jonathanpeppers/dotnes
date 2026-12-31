@@ -213,7 +213,7 @@ partial class Transpiler
                         next++;
                     if (banked || next == pair.Value.Length || pair.Value[next].OpCode != ILOpCode.Call ||
                         pair.Value[next].String is not ("nmi_set_callback" or "irq_set_callback") ||
-                        instruction.String is not string callback ||
+                        instruction.String is not string target || (FamiToneControlName(target) ?? target) is not string callback ||
                         !ExternMethods.TryGetValue(callback, out var signature) || signature.argCount != 0 || signature.hasReturnValue)
                         throw new TranspileException("Managed banking only permits direct addresses of void, parameterless native interrupt callbacks.", pair.Key);
                     if (_managedInterruptContract != Mmc3ManagedInterruptContract.NonNestingChrCallbacks)

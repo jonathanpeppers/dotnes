@@ -17,6 +17,12 @@ partial class Transpiler
     /// </summary>
     internal static string FamiToneCallTarget(string name) => $"{nameof(NESLib)}.{name}";
 
+    /// <summary>
+    /// The FamiTone2 control that a name in decoded IL refers to, or null.
+    /// </summary>
+    internal static string? FamiToneControlName(string target) =>
+        FamiToneControls.FirstOrDefault(name => target == FamiToneCallTarget(name));
+
     void ValidateNativeRenderer(ILInstruction[] instructions)
     {
         foreach (var instruction in instructions.Concat(UserMethods.Values.SelectMany(body => body)))
