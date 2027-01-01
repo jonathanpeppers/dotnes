@@ -51,6 +51,7 @@ cd samples/hello && dotnet run  # Build + run in emulator
 - `dotnet run scripts/screenshot-nes.cs -- <rom.nes> [delay_ms] [output.png]` — Launches the ROM in ANESE emulator, captures a screenshot, and saves it as PNG (Windows only, default 3000ms delay)
 - `dotnet run scripts/record-nes.cs -- <rom.nes> [--gif] [--frames N] [--interval N] [--delay N] [--output FILE]` — Records a PNG screenshot or animated GIF from a running ROM (Windows only)
 - `dotnet run scripts/record-all-samples.cs` — Builds all samples and records PNG/GIF for each into `samples/{name}/{name}.png` or `.gif`
+- `dotnet run scripts/png2chr.cs -- <tiles.png> <output.s>` — Converts an indexed PNG (palette indices 0-3, dimensions that are multiples of 8) into a `CHARS` assembly file. The converter is in `scripts/PngToChr.cs`, which `dotnes.tests` also compiles.
 - `python scripts/gen_chr_tileset1.py` — One-time generator that created the `tileset1` CHR ROM `.s` files. Use as a template when adding new samples with custom CHR tilesets.
 
 ### MSBuild Binary Logs
