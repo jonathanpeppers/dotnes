@@ -110,6 +110,11 @@ partial class Transpiler
                         fieldSize = n;
                         _bufferFieldSizes[(typeName, fieldName)] = n;
                     }
+                    else if (field.DecodeSignature(new NumericTypeDecoder(), null) is PrimitiveTypeCode.Byte
+                        or PrimitiveTypeCode.SByte or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16)
+                    {
+                        _structFieldTypes[(typeName, fieldName)] = field.DecodeSignature(new NumericTypeDecoder(), null)!.Value;
+                    }
                 }
                 fields.Add((fieldName, fieldSize));
             }
@@ -129,6 +134,9 @@ partial class Transpiler
     /// </summary>
     internal Dictionary<(string StructType, string FieldName), int> BufferFieldSizes => _bufferFieldSizes;
     readonly Dictionary<(string StructType, string FieldName), int> _bufferFieldSizes = new();
+
+    /// <summary>The types of the 8-bit and 16-bit integer fields of user-defined structs.</summary>
+    readonly Dictionary<(string StructType, string FieldName), PrimitiveTypeCode> _structFieldTypes = new();
 
     /// <summary>
     /// If the field is a fixed-size buffer (C# <c>fixed byte buf[N]</c>) or its value type
