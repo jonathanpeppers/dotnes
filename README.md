@@ -150,6 +150,16 @@ Additionally, a `chr_generic.s` file is included as your game's "artwork" (lol?)
 
 This table of data is used to render sprites, text, etc.
 
+To use your own art, draw it as an indexed PNG and convert it from a clone of
+this repository:
+
+```bash
+dotnet run scripts/png2chr.cs -- tiles.png chr_generic.s
+```
+
+The width and height must be multiples of 8, and pixels can only use palette
+indices 0 to 3. Tiles are numbered from left to right, then top to bottom.
+
 ## Music
 
 .NES also supports NES music playback via the APU. The `samples/music` project

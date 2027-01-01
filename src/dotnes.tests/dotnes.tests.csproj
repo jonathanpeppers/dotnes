@@ -45,4 +45,9 @@
     <Compile Include="..\dotnes.decompiler\Decompiler.cs" Link="Decompiler\Decompiler.cs" />
   </ItemGroup>
 
+  <!-- Source-link the converter behind scripts/png2chr.cs -->
+  <ItemGroup>
+    <Compile Include="..\..\scripts\PngToChr.cs" Link="Scripts\PngToChr.cs" />
+  </ItemGroup>
+
 </Project>
