@@ -60,7 +60,7 @@ partial class IL2NESWriter
         }
         else
             throw new TranspileException(
-                $"Word left shift at IL_{instruction.Offset:X4} needs a materialized scalar operand.", MethodName);
+                $"Word left shift at IL_{instruction.SourceOffset:X4} needs a materialized scalar operand.", MethodName, instruction.SourceOffset);
         Emit(Opcode.STX, AddressMode.ZeroPage, TEMP);
         for (int i = 0; i < Math.Min(count & 31, 16); i++)
         {

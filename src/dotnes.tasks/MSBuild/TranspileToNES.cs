@@ -1,4 +1,6 @@
-﻿namespace dotnes;
+﻿using dotnes.ObjectModel;
+
+namespace dotnes;
 
 public class TranspileToNES : Task
 {
@@ -110,7 +112,17 @@ public class TranspileToNES : Task
         {
             OptimizeByteHelpers = NESOptimizeByteHelpers,
         };
-        transpiler.Write(output);
+        try
+        {
+            transpiler.Write(output);
+        }
+        catch (TranspileException ex) when (transpiler.FindSourceLocation(ex, TargetPath) is SourceLocation source)
+        {
+            Log.LogError(subcategory: null, errorCode: null, helpKeyword: null, file: source.File,
+                lineNumber: source.Line, columnNumber: source.Column,
+                endLineNumber: source.EndLine, endColumnNumber: source.EndColumn, message: ex.Message);
+            return false;
+        }
 
         if (Log.HasLoggedErrors)
             return false;

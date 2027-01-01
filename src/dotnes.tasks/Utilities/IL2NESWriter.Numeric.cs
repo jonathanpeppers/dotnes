@@ -466,8 +466,8 @@ partial class IL2NESWriter
         }
 
         throw new TranspileException(
-            $"The runtime address at IL_{Instructions[Index].Offset:X4} cannot be preserved for a VRAM buffer call. " +
-            "Store it in a ushort local before the call.", MethodName);
+            $"The runtime address at IL_{Instructions[Index].SourceOffset:X4} cannot be preserved for a VRAM buffer call. " +
+            "Store it in a ushort local before the call.", MethodName, Instructions[Index].SourceOffset);
     }
 
     void EmitVramAddressFromRegisters(byte flag)
@@ -622,9 +622,9 @@ partial class IL2NESWriter
         {
             if (signed || word)
                 throw new TranspileException(
-                    $"Arithmetic at IL_{Instructions[Index].Offset:X4} has a merged operand whose numeric " +
+                    $"Arithmetic at IL_{Instructions[Index].SourceOffset:X4} has a merged operand whose numeric " +
                     "provenance cannot be represented. Store each conditional result in an explicitly typed " +
-                    "byte, sbyte, short or ushort local before the arithmetic.", MethodName);
+                    "byte, sbyte, short or ushort local before the arithmetic.", MethodName, Instructions[Index].SourceOffset);
             return false;
         }
         bool wordResult = RequiresNumericWord(Index, new HashSet<int>());
@@ -854,16 +854,16 @@ partial class IL2NESWriter
                         EmitNumericOperand(lhs);
                     else
                         throw new TranspileException(
-                            $"Word comparison at IL_{instruction.Offset:X4} has no complete word operand. " +
-                            "Store the value in an explicitly typed short or ushort local before comparing.", MethodName);
+                            $"Word comparison at IL_{instruction.SourceOffset:X4} has no complete word operand. " +
+                            "Store the value in an explicitly typed short or ushort local before comparing.", MethodName, instruction.SourceOffset);
                 }
                 _savedState = SavedValueState.None;
             }
             else
                 throw new TranspileException(
-                    $"Signed/word comparison at IL_{instruction.Offset:X4} needs materialized operands. " +
+                    $"Signed/word comparison at IL_{instruction.SourceOffset:X4} needs materialized operands. " +
                     "Store each operand in an explicitly typed byte, sbyte, short or ushort local before comparing.",
-                    MethodName);
+                    MethodName, instruction.SourceOffset);
             left = lhs;
             right = rhs;
         }
@@ -950,13 +950,13 @@ partial class IL2NESWriter
             return false;
         if (instruction.OpCode == ILOpCode.Shr_un)
             throw new TranspileException(
-                $"Signed logical right shift at IL_{instruction.Offset:X4} requires CLR 32-bit promotion, " +
+                $"Signed logical right shift at IL_{instruction.SourceOffset:X4} requires CLR 32-bit promotion, " +
                 "which this backend does not implement. Use an arithmetic right shift, or explicitly " +
-                "convert to byte/ushort first only if that narrowing is intended.", MethodName);
+                "convert to byte/ushort first only if that narrowing is intended.", MethodName, instruction.SourceOffset);
         if (rhs < 0 || Instructions![rhs].GetLdcValue() is not int count)
             throw new TranspileException(
-                $"Signed right shift at IL_{instruction.Offset:X4} requires a constant count. " +
-                "Runtime signed shift counts are not supported by the NES numeric backend.", MethodName);
+                $"Signed right shift at IL_{instruction.SourceOffset:X4} requires a constant count. " +
+                "Runtime signed shift counts are not supported by the NES numeric backend.", MethodName, instruction.SourceOffset);
         if (TryNumericOperands(out int left, out _))
             EmitNumericOperand(left);
         else if (_runtimeValueInA)
@@ -966,8 +966,8 @@ partial class IL2NESWriter
         }
         else
             throw new TranspileException(
-                $"Signed right shift at IL_{instruction.Offset:X4} needs a materialized scalar operand. " +
-                "Store the expression in a short or sbyte local before shifting.", MethodName);
+                $"Signed right shift at IL_{instruction.SourceOffset:X4} needs a materialized scalar operand. " +
+                "Store the expression in a short or sbyte local before shifting.", MethodName, instruction.SourceOffset);
         EmitSignedRightShift(Math.Min(count & 31, 16));
         FinishNumericBinary(instruction);
         return true;
@@ -996,7 +996,7 @@ partial class IL2NESWriter
         if (rhs < 0 || Instructions![rhs].GetLdcValue() is not int divisor || divisor <= 0
             || divisor > 32768 || (divisor & (divisor - 1)) != 0)
             throw new TranspileException(
-                $"Signed division at IL_{instruction.Offset:X4} requires a positive power-of-two constant divisor.", MethodName);
+                $"Signed division at IL_{instruction.SourceOffset:X4} requires a positive power-of-two constant divisor.", MethodName, instruction.SourceOffset);
         if (TryNumericOperands(out int left, out _))
             EmitNumericOperand(left);
         else if (lhs == Index - 2 && PureNumericOperand(lhs, out _))
@@ -1008,7 +1008,7 @@ partial class IL2NESWriter
         }
         else
             throw new TranspileException(
-                $"Signed division at IL_{instruction.Offset:X4} needs a materialized scalar operand.", MethodName);
+                $"Signed division at IL_{instruction.SourceOffset:X4} needs a materialized scalar operand.", MethodName, instruction.SourceOffset);
         string shift = $"{MethodName ?? "main"}_divide_{instruction.Offset:X4}";
         Emit(Opcode.CPX, AddressMode.Immediate, 0x80);
         EmitWithLabel(Opcode.BCC, AddressMode.Relative, shift);

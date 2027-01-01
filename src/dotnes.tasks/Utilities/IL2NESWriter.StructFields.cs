@@ -292,7 +292,7 @@ partial class IL2NESWriter
                                 EmitNumericOperand(valueProducer);
                             else
                                 throw new TranspileException(
-                                    $"Store to captured word '{fieldName}' at IL_{Instructions?[Index].Offset:X4} " +
+                                    $"Store to captured word '{fieldName}' at IL_{Instructions?[Index].SourceOffset:X4} " +
                                     "needs a materialized scalar value. Store the source in an explicitly typed " +
                                     "byte, sbyte, short or ushort local first.", MethodName);
                         }
@@ -357,7 +357,7 @@ partial class IL2NESWriter
                             EmitNumericExtension(SignedNumericType(NumericType(producer)));
                         else
                             throw new TranspileException(
-                                $"Store to captured word '{fieldName}' at IL_{Instructions?[Index].Offset:X4} " +
+                                $"Store to captured word '{fieldName}' at IL_{Instructions?[Index].SourceOffset:X4} " +
                                 "needs a materialized scalar value. Store the source in an explicitly typed " +
                                 "byte, sbyte, short or ushort local first.", MethodName);
                         Emit(Opcode.STA, AddressMode.Absolute, addr);

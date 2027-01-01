@@ -112,7 +112,7 @@ partial class Transpiler
                 if (IL2NESWriter.NumericArgIndex(instruction) is int argument)
                     AddExpressionInstruction(instructions[first + argument]);
                 else
-                    AddExpressionInstruction(instruction with { Offset = syntheticOffset-- });
+                    AddExpressionInstruction(instruction with { Offset = syntheticOffset--, OriginalOffset = null });
             }
             AddExpressionInstruction(new ILInstruction(ILOpCode.Conv_u1, call.Offset));
 

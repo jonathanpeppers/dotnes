@@ -51,9 +51,9 @@ sealed class NumericRangeAnalysis
                 continue;
             if (types.Locals[i] != PrimitiveTypeCode.Int32)
                 throw new TranspileException(
-                    $"Local {i} at IL_{instructions[firstUse].Offset:X4} has unsupported primitive type {types.Locals[i]}. " +
+                    $"Local {i} at IL_{instructions[firstUse].SourceOffset:X4} has unsupported primitive type {types.Locals[i]}. " +
                     "Use an explicitly supported storage type (byte, sbyte, short or ushort) with conversions " +
-                    "only when its range and truncation semantics are intended.", methodName);
+                    "only when its range and truncation semantics are intended.", methodName, instructions[firstUse].SourceOffset);
             var range = LocalRange(i);
             if (range is { Min: >= 0, Max: <= byte.MaxValue })
                 result.Add(i, PrimitiveTypeCode.Byte);
@@ -64,11 +64,11 @@ sealed class NumericRangeAnalysis
             else
             {
                 throw new TranspileException(
-                    $"Int32 local {i} at IL_{instructions[firstUse].Offset:X4} requires a range that cannot be proven to fit " +
+                    $"Int32 local {i} at IL_{instructions[firstUse].SourceOffset:X4} requires a range that cannot be proven to fit " +
                     "the NES byte/word backend. Full 32-bit local arithmetic is not supported. " +
                     "Use byte, sbyte, short or ushort with explicit conversions only if their range and " +
                     "truncation semantics are intended, or bound the counter before updating it.",
-                    methodName);
+                    methodName, instructions[firstUse].SourceOffset);
             }
         }
         return result;
@@ -89,9 +89,9 @@ sealed class NumericRangeAnalysis
                     && NumericValueUsage.IsExplicitlyNarrowed(instructions, values, i))
                     continue;
                 throw new TranspileException(
-                    $"Conditional operand at IL_{instructions[i].Offset:X4} needs a promoted result wider " +
+                    $"Conditional operand at IL_{instructions[i].SourceOffset:X4} needs a promoted result wider " +
                     "than the supported word representation. Narrow the conditional value explicitly before " +
-                    "using it only if word wrapping is intended.", methodName);
+                    "using it only if word wrapping is intended.", methodName, instructions[i].SourceOffset);
             }
             if (instructions[i].OpCode is ILOpCode.Div or ILOpCode.Rem
                 && Enumerable.Range(0, values.Inputs[i].Length).Any(input => InputRange(i, input) is { Min: < 0 })
@@ -99,9 +99,9 @@ sealed class NumericRangeAnalysis
                     && values.Inputs[i][1] >= 0 && instructions[values.Inputs[i][1]].GetLdcValue() is > 0 and int divisor
                     && divisor <= 32768 && (divisor & (divisor - 1)) == 0))
                 throw new TranspileException(
-                    $"Signed {instructions[i].OpCode} at IL_{instructions[i].Offset:X4} is not supported " +
+                    $"Signed {instructions[i].OpCode} at IL_{instructions[i].SourceOffset:X4} is not supported " +
                     "by the NES numeric backend. Use nonnegative byte/ushort operands only when that " +
-                    "range matches the intended computation.", methodName);
+                    "range matches the intended computation.", methodName, instructions[i].SourceOffset);
             if (instructions[i].OpCode is not (ILOpCode.Add or ILOpCode.Sub or ILOpCode.Mul or ILOpCode.Shl
                 or ILOpCode.And or ILOpCode.Or or ILOpCode.Xor or ILOpCode.Neg or ILOpCode.Not))
                 continue;
@@ -125,14 +125,14 @@ sealed class NumericRangeAnalysis
             {
                 if (range == null)
                     throw new TranspileException(
-                        $"Arithmetic at IL_{instructions[i].Offset:X4} has an unproven promoted range. " +
+                        $"Arithmetic at IL_{instructions[i].SourceOffset:X4} has an unproven promoted range. " +
                         "Store bounded operands in explicitly typed byte, sbyte, short or ushort locals, " +
-                        "or narrow before observing the result only if that truncation is intended.", methodName);
+                        "or narrow before observing the result only if that truncation is intended.", methodName, instructions[i].SourceOffset);
                 throw new TranspileException(
-                    $"Arithmetic at IL_{instructions[i].Offset:X4} needs a promoted result wider than the " +
+                    $"Arithmetic at IL_{instructions[i].SourceOffset:X4} needs a promoted result wider than the " +
                     "supported word representation. An explicit conversion after a comparison or shift cannot " +
                     "restore a lost carry/sign bit. Narrow before that operation only if word wrapping is intended.",
-                    methodName);
+                    methodName, instructions[i].SourceOffset);
             }
         }
     }

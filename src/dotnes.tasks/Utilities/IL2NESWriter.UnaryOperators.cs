@@ -15,8 +15,8 @@ partial class IL2NESWriter
         if (operand < 0 || NumericType(operand) is not (PrimitiveTypeCode.Byte or PrimitiveTypeCode.SByte
             or PrimitiveTypeCode.Int16 or PrimitiveTypeCode.UInt16))
             throw new TranspileException(
-                $"Unary {instruction.OpCode} at IL_{instruction.Offset:X4} requires a supported scalar operand. " +
-                "Store the operand in a byte, sbyte, short or ushort local before the operation.", MethodName);
+                $"Unary {instruction.OpCode} at IL_{instruction.SourceOffset:X4} requires a supported scalar operand. " +
+                "Store the operand in a byte, sbyte, short or ushort local before the operation.", MethodName, instruction.SourceOffset);
         if (operand == Index - 1 && PureNumericOperand(operand, out _))
             EmitNumericOperand(operand);
         else if (_runtimeValueInA)
@@ -26,8 +26,8 @@ partial class IL2NESWriter
         }
         else
             throw new TranspileException(
-                $"Unary {instruction.OpCode} at IL_{instruction.Offset:X4} needs a materialized scalar operand. " +
-                "Store the operand in an explicitly typed local before the operation.", MethodName);
+                $"Unary {instruction.OpCode} at IL_{instruction.SourceOffset:X4} needs a materialized scalar operand. " +
+                "Store the operand in an explicitly typed local before the operation.", MethodName, instruction.SourceOffset);
 
         Emit(Opcode.EOR, AddressMode.Immediate, 0xFF);
         if (instruction.OpCode == ILOpCode.Neg)
