@@ -31,7 +31,7 @@ static class PngToChr
     /// </summary>
     public static byte[] ToChr(byte[] png)
     {
-        var (width, height, pixels) = ReadIndexedPixels(png);
+        var (width, height, colors, pixels) = ReadIndexedPixels(png);
         var chr = new byte[width / TileSize * (height / TileSize) * BytesPerTile];
         for (int y = 0; y < height; y++)
         {
@@ -40,6 +40,8 @@ static class PngToChr
                 byte index = pixels[y * width + x];
                 if (index > MaxColorIndex)
                     throw new InvalidDataException($"Pixel ({x}, {y}) uses palette index {index}. NES tiles can only use indices 0 to {MaxColorIndex}.");
+                if (index >= colors)
+                    throw new InvalidDataException($"Pixel ({x}, {y}) uses palette index {index}, but the palette only has {colors} entries.");
 
                 int tile = y / TileSize * (width / TileSize) + x / TileSize;
                 int row = tile * BytesPerTile + y % TileSize;
@@ -53,12 +55,12 @@ static class PngToChr
 
     // The PNG is decoded here because image libraries can expand or reorder the palette,
     // and the stored indices are exactly what ends up in the bitplanes.
-    static (int Width, int Height, byte[] Pixels) ReadIndexedPixels(byte[] png)
+    static (int Width, int Height, int Colors, byte[] Pixels) ReadIndexedPixels(byte[] png)
     {
         if (!png.AsSpan().StartsWith(Signature))
             throw new InvalidDataException("The input is not a PNG file.");
 
-        int width = 0, height = 0, bitDepth = 0;
+        int width = 0, height = 0, bitDepth = 0, colors = 0;
         using var compressed = new MemoryStream();
         for (int offset = Signature.Length; ;)
         {
@@ -76,6 +78,10 @@ static class PngToChr
                 (width, height, bitDepth) = ReadHeader(data);
             else if (width == 0)
                 throw new InvalidDataException("The PNG file does not start with an IHDR chunk.");
+            else if (type == "PLTE")
+                colors = ReadPaletteSize(data, bitDepth);
+            else if (type == "IDAT" && colors == 0)
+                throw new InvalidDataException("The PNG file has no palette (PLTE chunk) before its image data.");
             else if (type == "IDAT")
                 compressed.Write(data);
             else if (type == "IEND")
@@ -83,7 +89,18 @@ static class PngToChr
         }
 
         compressed.Position = 0;
-        return (width, height, Unpack(compressed, width, height, bitDepth));
+        return (width, height, colors, Unpack(compressed, width, height, bitDepth));
+    }
+
+    // Only the number of entries matters here: the colors themselves do not end up in the tiles.
+    static int ReadPaletteSize(ReadOnlySpan<byte> palette, int bitDepth)
+    {
+        int colors = palette.Length / 3, maxColors = 1 << bitDepth;
+        if (colors == 0 || palette.Length % 3 != 0)
+            throw new InvalidDataException("The PNG file has an invalid palette (PLTE chunk).");
+        if (colors > maxColors)
+            throw new InvalidDataException($"The PNG palette has {colors} entries, but a bit depth of {bitDepth} allows at most {maxColors}.");
+        return colors;
     }
 
     static (int Width, int Height, int BitDepth) ReadHeader(ReadOnlySpan<byte> header)

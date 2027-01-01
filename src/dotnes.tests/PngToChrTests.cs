@@ -114,7 +114,34 @@ public class PngToChrTests
     {
         string[] rows = [.. TwoTiles];
         rows[2] = "0010010020400003";
-        AssertRejected(CreatePng(rows), "Pixel (10, 2) uses palette index 4.");
+        AssertRejected(CreatePng(rows, palette: new byte[5 * 3]), "Pixel (10, 2) uses palette index 4.");
+    }
+
+    [Fact]
+    public void RejectsPixelOutsideThePalette() =>
+        AssertRejected(CreatePng(TwoTiles, palette: new byte[3 * 3]), "Pixel (15, 1) uses palette index 3, but the palette only has 3 entries.");
+
+    [Fact]
+    public void RejectsMissingPalette() =>
+        AssertRejected(CreatePng(TwoTiles, palette: []), "no palette");
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(10)]
+    public void RejectsPaletteWithIncompleteEntries(int length) =>
+        AssertRejected(CreatePng(TwoTiles, palette: new byte[length]), "invalid palette");
+
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 4)]
+    [InlineData(4, 16)]
+    [InlineData(8, 256)]
+    public void RejectsPaletteTooLargeForTheBitDepth(int bitDepth, int maxColors)
+    {
+        string[] rows = [.. Enumerable.Repeat("01100110", 8)];
+        Assert.Equal(16, PngToChr.ToChr(CreatePng(rows, bitDepth, palette: new byte[maxColors * 3])).Length);
+        AssertRejected(CreatePng(rows, bitDepth, palette: new byte[(maxColors + 1) * 3]),
+            $"has {maxColors + 1} entries, but a bit depth of {bitDepth} allows at most {maxColors}.");
     }
 
     [Fact]
@@ -139,9 +166,10 @@ public class PngToChrTests
         Assert.Contains(message, ex.Message);
     }
 
-    // Each string is a row, each digit is the palette index of a pixel.
-    static byte[] CreatePng(string[] rows, int bitDepth = 8, int filter = 0, byte colorType = 3, byte interlace = 0, int? writtenRows = null)
+    // Each string is a row, each digit is the palette index of a pixel. An empty palette leaves the PLTE chunk out.
+    static byte[] CreatePng(string[] rows, int bitDepth = 8, int filter = 0, byte colorType = 3, byte interlace = 0, int? writtenRows = null, byte[]? palette = null)
     {
+        palette ??= bitDepth == 1 ? [0, 0, 0, 255, 255, 255] : [0, 0, 0, 85, 85, 85, 170, 170, 170, 255, 255, 255];
         int width = rows[0].Length;
         var header = new byte[13];
         BinaryPrimitives.WriteInt32BigEndian(header, width);
@@ -168,7 +196,8 @@ public class PngToChrTests
         using var png = new MemoryStream();
         png.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
         WriteChunk(png, "IHDR", header);
-        WriteChunk(png, "PLTE", [0, 0, 0, 85, 85, 85, 170, 170, 170, 255, 255, 255, 255, 0, 0]);
+        if (palette.Length > 0)
+            WriteChunk(png, "PLTE", palette);
         // Split the image data, since PNG allows any number of consecutive IDAT chunks
         byte[] data = compressed.ToArray();
         WriteChunk(png, "IDAT", data[..(data.Length / 2)]);
