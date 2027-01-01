@@ -27,7 +27,7 @@ partial class Transpiler
     {
         // Assembly can call private labels or install interrupts outside the managed
         // call graph. Without an effect/ABI contract, no private home is proven safe.
-        if (ExternMethods.Count != 0 || _ambiguousByteHelperNames
+        if (ExternMethods.Count != 0 || FamiToneControls.Any(UsedMethods.Contains) || _ambiguousByteHelperNames
             || main.Concat(UserMethods.Values.SelectMany(il => il)).Any(i =>
                 i.OpCode is ILOpCode.Ldftn or ILOpCode.Ldvirtftn or ILOpCode.Calli))
         {

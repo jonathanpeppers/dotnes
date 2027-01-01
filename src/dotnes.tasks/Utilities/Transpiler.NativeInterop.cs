@@ -5,6 +5,24 @@ namespace dotnes;
 
 partial class Transpiler
 {
+    /// <summary>
+    /// NESLib methods that control FamiTone2 music. The linked driver implements them (cc65 convention: _name).
+    /// </summary>
+    internal static readonly string[] FamiToneControls =
+        [nameof(NESLib.music_play), nameof(NESLib.music_pause), nameof(NESLib.music_stop)];
+
+    /// <summary>
+    /// The call target of a FamiTone2 control in decoded IL. A C# identifier can't contain a dot,
+    /// so no user or extern method can have this name.
+    /// </summary>
+    internal static string FamiToneCallTarget(string name) => $"{nameof(NESLib)}.{name}";
+
+    /// <summary>
+    /// The FamiTone2 control that a name in decoded IL refers to, or null.
+    /// </summary>
+    internal static string? FamiToneControlName(string target) =>
+        FamiToneControls.FirstOrDefault(name => target == FamiToneCallTarget(name));
+
     void ValidateNativeRenderer(ILInstruction[] instructions)
     {
         foreach (var instruction in instructions.Concat(UserMethods.Values.SelectMany(body => body)))

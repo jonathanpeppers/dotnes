@@ -181,6 +181,203 @@ public class FunctionsTests : RoslynTests
         }
     }
 
+    const string FamiToneDriver = """
+        .export _music_play,_music_stop,_music_pause
+        _music_play=FamiToneMusicPlay
+        _music_stop=FamiToneMusicStop
+        _music_pause=FamiToneMusicPause
+        FamiToneMusicPlay:
+            sta $0301
+            rts
+        FamiToneMusicStop:
+            inc $0302
+            rts
+        FamiToneMusicPause:
+            sta $0303
+            rts
+        """;
+
+    static AssemblyReader DriverFile(string source) => new(new StringReader(source));
+
+    static IEnumerable<string> CalledLabels(Block main) => main.InstructionsWithLabels
+        .Where(i => i.Instruction.Opcode == Opcode.JSR)
+        .Select(i => i.Instruction.Operand)
+        .OfType<LabelOperand>()
+        .Select(operand => operand.Label);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("static extern void music_play(byte song); static extern void music_pause(bool pause); static extern void music_stop();")]
+    public void FamiToneControlsCallTheLinkedDriver(string externs)
+    {
+        using var driver = DriverFile(FamiToneDriver);
+        using var transpiler = BuildProgram(
+            $"""
+            {externs}
+            music_play(2);
+            music_pause(true);
+            music_pause(false);
+            music_stop();
+            while (true) ;
+            """, out var program, [driver]);
+
+        var main = program.GetBlock("main")!;
+        Assert.Equal(["_music_play", "_music_pause", "_music_pause", "_music_stop"], CalledLabels(main));
+
+        // The argument is in A at each call
+        var instructions = main.InstructionsWithLabels.Select(i => i.Instruction).ToArray();
+        var arguments = Enumerable.Range(1, instructions.Length - 1)
+            .Where(i => instructions[i].Opcode == Opcode.JSR && instructions[i - 1].Opcode == Opcode.LDA)
+            .Select(i => instructions[i - 1]);
+        Assert.Equal([Asm.LDA(2), Asm.LDA(1), Asm.LDA(0)], arguments);
+
+        var labels = program.GetLabels();
+        Assert.Equal(labels["FamiToneMusicPlay"], labels["_music_play"]);
+        Assert.Equal(labels["FamiToneMusicPause"], labels["_music_pause"]);
+        Assert.Equal(labels["FamiToneMusicStop"], labels["_music_stop"]);
+    }
+
+    [Theory]
+    [InlineData("music_play(0)", "_music_play")]
+    [InlineData("music_pause(true)", "_music_pause")]
+    [InlineData("music_stop()", "_music_stop")]
+    public void FamiToneControlWithoutADriverNamesTheMissingSymbol(string call, string symbol)
+    {
+        using var transpiler = BuildProgram($"{call}; while (true) ;", out var program);
+        var ex = Assert.Throws<UnresolvedLabelException>(() => program.ToBytes());
+        Assert.Equal(symbol, ex.Label);
+        Assert.Contains($"'{symbol}'", ex.Message);
+        Assert.Contains("FamiTone2 driver", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(".export _music_play,_music_stop")]
+    [InlineData(".export _music_play,_music_stop,_music_pause")]
+    public void FamiToneControlMissingFromTheDriverNamesTheMissingSymbol(string exports)
+    {
+        // An export without a definition is missing too
+        using var driver = DriverFile(FamiToneDriver.Replace(".export _music_play,_music_stop,_music_pause", exports)
+            .Replace("_music_pause=FamiToneMusicPause", ""));
+        using var transpiler = BuildProgram("music_play(0); music_pause(true); while (true) ;", out var program, [driver]);
+        var ex = Assert.Throws<UnresolvedLabelException>(() => program.ToBytes());
+        Assert.Equal("_music_pause", ex.Label);
+        Assert.Contains("FamiTone2 driver", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("_music_stop=FamiToneMusicStop\nFamiToneMusicStop:\n    rts")]
+    [InlineData("_music_stop:\n    rts")]
+    [InlineData("FamiToneInit:\n    lda #0\n_music_stop:\n    rts")]
+    public void FamiToneControlDefinedWithoutAnExportIsCalled(string source)
+    {
+        using var driver = DriverFile(source);
+        using var transpiler = BuildProgram("music_stop(); while (true) ;", out var program, [driver]);
+        Assert.Equal(["_music_stop"], CalledLabels(program.GetBlock("main")!));
+        Assert.Contains("_music_stop", program.GetLabels().Keys);
+        Assert.NotEmpty(program.ToBytes());
+    }
+
+    [Fact]
+    public void FamiToneControlAndUserMethodOfTheSameNameAreDifferentTargets()
+    {
+        using var driver = DriverFile(FamiToneDriver);
+        using var transpiler = BuildProgram(
+            """
+            music_stop();
+            NESLib.music_stop();
+            while (true) ;
+            static void music_stop() => ppu_off();
+            """, out var program, [driver]);
+
+        Assert.Equal(["music_stop", "_music_stop"], CalledLabels(program.GetBlock("main")!));
+        Assert.NotEmpty(program.ToBytes());
+        var labels = program.GetLabels();
+        Assert.Equal(labels["FamiToneMusicStop"], labels["_music_stop"]);
+        Assert.NotEqual(labels["_music_stop"], labels["music_stop"]);
+    }
+
+    [Fact]
+    public void FamiToneControlAndExternWithAPrefixedNameAreDifferentTargets()
+    {
+        using var driver = DriverFile(
+            """
+            .export _music_stop,__music_stop
+            _music_stop:
+                inc $0302
+                rts
+            __music_stop:
+                inc $0304
+                rts
+            """);
+        using var transpiler = BuildProgram(
+            """
+            _music_stop();
+            NESLib.music_stop();
+            while (true) ;
+            static extern void _music_stop();
+            """, out var program, [driver]);
+
+        Assert.Equal(["__music_stop", "_music_stop"], CalledLabels(program.GetBlock("main")!));
+        Assert.NotEmpty(program.ToBytes());
+        var labels = program.GetLabels();
+        Assert.NotEqual(labels["__music_stop"], labels["_music_stop"]);
+    }
+
+    [Fact]
+    public void ExternWithAPrefixedNameDoesNotFallBackToTheFamiToneControl()
+    {
+        using var driver = DriverFile(FamiToneDriver);
+        using var transpiler = BuildProgram(
+            """
+            _music_stop();
+            NESLib.music_stop();
+            while (true) ;
+            static extern void _music_stop();
+            """, out var program, [driver]);
+
+        var ex = Assert.Throws<UnresolvedLabelException>(() => program.ToBytes());
+        Assert.Equal("__music_stop", ex.Label);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UserMethodWithTheLabelOfAFamiToneControlIsRejected(bool linked)
+    {
+        using var driver = DriverFile(FamiToneDriver);
+        var ex = Assert.Throws<TranspileException>(() => BuildProgram(
+            """
+            _music_stop();
+            NESLib.music_stop();
+            while (true) ;
+            static void _music_stop() => ppu_off();
+            """, out _, linked ? [driver] : []));
+        Assert.Contains("'_music_stop'", ex.Message);
+        Assert.Contains("NESLib.music_stop", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("nmi_set_callback", "")]
+    [InlineData("irq_set_callback", "")]
+    [InlineData("nmi_set_callback", "static extern void music_stop();")]
+    public void FamiToneControlCanBeACallback(string setter, string externs)
+    {
+        using var driver = DriverFile(FamiToneDriver);
+        using var transpiler = BuildProgram(
+            $$"""
+            unsafe { {{setter}}(&NESLib.music_stop); }
+            while (true) ;
+            {{externs}}
+            """, out var program, [driver], allowUnsafe: true);
+
+        var operands = program.GetBlock("main")!.InstructionsWithLabels.Select(i => i.Instruction.Operand).ToArray();
+        Assert.Contains(operands, operand => operand is LowByteOperand { Label: "_music_stop" });
+        Assert.Contains(operands, operand => operand is HighByteOperand { Label: "_music_stop" });
+        Assert.NotEmpty(program.ToBytes());
+        var labels = program.GetLabels();
+        Assert.Equal(labels["FamiToneMusicStop"], labels["_music_stop"]);
+    }
+
     [Fact]
     public void ThreeParameterFunction()
     {

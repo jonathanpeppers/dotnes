@@ -2,7 +2,6 @@
 // Press controller buttons to hear sound effects.
 
 // Link FamiTone2 functions (from famitone2.s / sounds.s)
-static extern void music_play(byte song);
 static extern void sfx_play(byte sound, byte channel);
 static extern void famitone_update();
 

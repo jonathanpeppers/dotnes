@@ -389,6 +389,15 @@ partial class Transpiler : IDisposable
             reflectionCache.RegisterExternMethod(kvp.Key, kvp.Value.argCount, kvp.Value.hasReturnValue);
             program.RegisterExternSymbol(kvp.Key);
         }
+        var famiToneControls = FamiToneControls.Where(UsedMethods.Contains).ToArray();
+        foreach (string name in famiToneControls)
+        {
+            if (UserMethodMetadata.ContainsKey($"_{name}"))
+                throw new TranspileException(
+                    $"The method '_{name}' has the same label as the FamiTone2 driver's routine for NESLib.{name}. Rename the method.",
+                    $"_{name}");
+            program.RegisterExternSymbol(name);
+        }
         foreach (var kvp in NumericTypes)
         {
             if ((UserMethodMetadata.ContainsKey(kvp.Key) || ExternMethods.ContainsKey(kvp.Key))
@@ -778,7 +787,7 @@ partial class Transpiler : IDisposable
         // Parse and add extern code blocks from .s assembly files using ca65 assembler
         int externBlocksTotalSize = 0;
         bool hasNativeCode = _prgBankAssets.Count > 0;
-        if (ExternMethods.Count > 0)
+        if (ExternMethods.Count > 0 || famiToneControls.Length > 0)
         {
             foreach (var assemblyFile in _assemblyFiles)
             {

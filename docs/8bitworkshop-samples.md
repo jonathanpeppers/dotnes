@@ -151,7 +151,8 @@
   - ca65 assembler with conditional assembly, expression evaluation (&&, ||, !), all 6502 addressing modes
   - Extern assembly linking (`static extern void func()` → `JSR _func`)
   - `famitone_init(string)`, `sfx_init(string)`, `nmi_set_callback(string)` NESLib stubs
-  - `music_play(byte)`, `music_stop()`, `sfx_play(byte, byte)` via extern declarations
+  - `music_play(byte)`, `music_pause(bool)`, `music_stop()` NESLib methods that call the linked driver
+  - `sfx_play(byte, byte)` via an extern declaration
   - Block relocations and internal labels for music data cross-references
 
 ### bcd.c

@@ -2716,7 +2716,7 @@ partial class IL2NESWriter
 
                             // User-defined methods use their name as-is; extern methods use _ prefix (cc65 convention)
                             bool isUserMethod = UserMethodNames != null && UserMethodNames.Contains(labelName);
-                            string label = isUserMethod ? labelName : $"_{labelName}";
+                            string label = isUserMethod ? labelName : $"_{Transpiler.FamiToneControlName(labelName) ?? labelName}";
                             EmitWithLabel(Opcode.LDA, AddressMode.Immediate_LowByte, label);
                             EmitWithLabel(Opcode.LDX, AddressMode.Immediate_HighByte, label);
                             EmitWithLabel(Opcode.JSR, AddressMode.Absolute, operand);
@@ -3511,6 +3511,8 @@ partial class IL2NESWriter
                         // Emit JSR — extern methods use cc65 _prefix convention
                         if (ExternMethodNames.Contains(operand))
                             EmitWithLabel(Opcode.JSR, AddressMode.Absolute, $"_{operand}");
+                        else if (Transpiler.FamiToneControlName(operand) is { } control)
+                            EmitWithLabel(Opcode.JSR, AddressMode.Absolute, $"_{control}");
                         else
                             EmitWithLabel(Opcode.JSR, AddressMode.Absolute, operand);
                         RestoreArgStackAdjustAfterCall(operand);
